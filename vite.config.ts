@@ -315,13 +315,7 @@ export default defineConfig(({ mode }) => ({
       overlay: false, // 禁用錯誤覆蓋層
     },
     proxy: {
-      // 音樂 API 代理
-      "/api/music/qjqq": {
-        target: "https://meting.qjqq.cn",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/music\/qjqq/, "/api.php"),
-        secure: false,
-      },
+      // 音樂 API 代理（落月）
       "/api/music/vkeys": {
         target: "https://api.vkeys.cn",
         changeOrigin: true,
