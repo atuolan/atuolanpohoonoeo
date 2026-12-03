@@ -1,17 +1,9 @@
 /**
  * 音樂 API 整合服務
- * 使用外部 Music.js API (https://drive.baibai.cv/f/ZKEBuW/Music.js)
- * 以及 QQ 音樂搜索 API (https://api.vkeys.cn)
+ * - 落月 API (https://api.vkeys.cn)：QQ 音樂搜尋、播放連結、歌詞（主力）
+ * - GD 音樂台 (https://music-api.gdstudio.xyz)：網易雲搜尋、播放連結、歌詞（備援）
+ *   GD 限制 5 分鐘 50 次請求，能用落月就別打 GD。
  */
-
-// 聲明全局 Music 對象類型
-declare global {
-  interface Window {
-    Music?: {
-      SearchMusic: (name: string) => Promise<MusicSearchResult | null>;
-    };
-  }
-}
 
 const VKEYS_WORKER_PROXY_BASE = "https://nai-proxy.aguacloud.uk/proxy/api.vkeys.cn";
 
@@ -40,16 +32,6 @@ async function fetchFirstValidJson<T>(
   console.warn(`[MusicApi] ${apiName} 所有來源都失敗`);
 
   return null;
-}
-
-// API 返回的結果類型
-interface MusicSearchResult {
-  Url: string;
-  Cover: string;
-  Name: string;
-  Singer: string;
-  Source: string;
-  Lyric: string;
 }
 
 // QQ 音樂歌曲搜索 API 返回類型 (search/song)
@@ -401,15 +383,6 @@ const LOCAL_MUSIC_DB: MusicTrack[] = [
 ];
 
 /**
- * 檢查 Music API 是否可用
- */
-function isMusicApiAvailable(): boolean {
-  return (
-    typeof window !== "undefined" && window.Music?.SearchMusic !== undefined
-  );
-}
-
-/**
  * 使用網易雲音樂 API 獲取播放 URL（備用方案）
  */
 async function searchWithNetease(
@@ -585,47 +558,15 @@ async function getQQMusicLink(mid: string): Promise<{
 }
 
 /**
- * 使用外部 API 搜索音樂
- */
-async function searchWithApi(keyword: string): Promise<MusicTrack | null> {
-  if (!isMusicApiAvailable()) {
-    console.warn("[MusicApi] Music API 未載入");
-    return null;
-  }
-
-  try {
-    const result = await window.Music!.SearchMusic(keyword);
-    if (!result || !result.Url) {
-      return null;
-    }
-
-    return {
-      id: `api_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      name: result.Name || keyword,
-      artist: result.Singer || "未知歌手",
-      url: result.Url,
-      cover: result.Cover || "",
-      lrc: result.Lyric || "",
-      source: result.Source || "api",
-    };
-  } catch (error) {
-    console.error("[MusicApi] API 搜索失敗:", error);
-    return null;
-  }
-}
-
-/**
- * 使用網易雲 / Meting 搜索 API 作為 QQ 音樂搜索失效時的備援結果來源
+ * 使用 GD 音樂台的網易雲搜索作為 QQ 音樂搜索的補充結果來源
  */
 async function searchWithNeteaseList(keyword: string): Promise<MusicTrack[]> {
   try {
     const encodedKeyword = encodeURIComponent(keyword);
-    const proxyUrl = `/api/music/qjqq?server=netease&type=search&id=${encodedKeyword}&limit=20`;
-    const directMetingUrl = `https://meting.qjqq.cn/api.php?server=netease&type=search&id=${encodedKeyword}&limit=20`;
     const gdstudioUrl = `https://music-api.gdstudio.xyz/api.php?types=search&name=${encodedKeyword}&count=20&pages=1`;
 
     const data = await fetchFirstValidJson<NeteaseSearchItem[]>(
-      [proxyUrl, directMetingUrl, gdstudioUrl],
+      [gdstudioUrl],
       "網易雲搜索 API",
       (responseData) => Array.isArray(responseData) && responseData.length > 0,
     );
@@ -675,7 +616,7 @@ function searchLocal(keyword: string): MusicTrack[] {
 
 /**
  * 搜索音樂
- * 同時搜索本地、Music.js API、QQ 音樂 API 和網易雲備援，返回合併結果
+ * 同時搜索本地、QQ 音樂（落月）和網易雲（GD 音樂台），返回合併結果
  */
 export async function searchMusic(keyword: string): Promise<MusicTrack[]> {
   // 如果沒有關鍵詞，返回本地音樂
@@ -683,18 +624,15 @@ export async function searchMusic(keyword: string): Promise<MusicTrack[]> {
     return searchLocal(keyword);
   }
 
-  // 並行搜索：本地 + Music.js API + QQ 音樂 API + 網易雲備援
-  const [localResults, musicJsResult, qqResults, neteaseResults] =
-    await Promise.all([
-      Promise.resolve(searchLocal(keyword)),
-      searchWithApi(keyword),
-      searchWithQQMusic(keyword),
-      searchWithNeteaseList(keyword),
-    ]);
+  // 並行搜索：本地 + QQ 音樂 API + 網易雲補充
+  const [localResults, qqResults, neteaseResults] = await Promise.all([
+    Promise.resolve(searchLocal(keyword)),
+    searchWithQQMusic(keyword),
+    searchWithNeteaseList(keyword),
+  ]);
 
-  // 合併結果：Music.js 會直接給可播放 URL，優先顯示；QQ / 網易雲作為列表補充
-  const musicJsResults = musicJsResult ? [musicJsResult] : [];
-  const onlineResults = [...musicJsResults, ...qqResults, ...neteaseResults].map(
+  // 合併結果：QQ 優先，網易雲補在後面
+  const onlineResults = [...qqResults, ...neteaseResults].map(
     (track) => ({
       ...track,
       source: "online",
@@ -763,7 +701,7 @@ function isResultMatchingTrack(
 /**
  * 獲取歌曲播放 URL
  * 優先使用落月 API (api.vkeys.cn) 的 link 接口
- * 備用：Music.js API → 網易雲 API
+ * 備用：GD 音樂台的網易雲 API
  */
 export async function getMusicUrl(track: MusicTrack): Promise<string> {
   // 如果已有有效 URL，直接返回
@@ -789,7 +727,7 @@ export async function getMusicUrl(track: MusicTrack): Promise<string> {
     if (qqUrl) return qqUrl;
   }
 
-  // 3. 備用：Music.js API → 網易雲 API
+  // 3. 備用：GD 音樂台的網易雲 API
   const cleanName = track.name.replace(/\s*[\(（].*[\)）]\s*/g, "").trim();
   const cleanArtist = track.artist.split(/[\/,、]/)[0].trim();
 
@@ -800,14 +738,10 @@ export async function getMusicUrl(track: MusicTrack): Promise<string> {
   ];
 
   for (const query of searchQueries) {
-    let apiResult = await searchWithApi(query);
-
-    if (!apiResult?.url) {
-      apiResult = await searchWithNetease(
-        query.includes(track.artist) ? track.name : query,
-        query.includes(track.artist) ? track.artist : undefined,
-      );
-    }
+    const apiResult = await searchWithNetease(
+      query.includes(track.artist) ? track.name : query,
+      query.includes(track.artist) ? track.artist : undefined,
+    );
 
     if (apiResult?.url) {
       if (!isResultMatchingTrack(apiResult, track)) {
@@ -953,31 +887,105 @@ async function fetchLyricsFromNetease(
   }
 }
 
+// 落月 V2 歌詞 API 返回類型（V3 的「歌詞」是用歌詞片段搜歌，不是拿歌詞）
+interface QQMusicLyricResponse {
+  code: number;
+  message?: string;
+  data?: {
+    lrc?: string;
+    trans?: string;
+    yrc?: string;
+    roma?: string;
+  };
+}
+
+/**
+ * 用落月 API 以 songMID 拿 QQ 音樂歌詞
+ */
+async function getQQMusicLyric(mid: string): Promise<string> {
+  try {
+    const path = `/v2/music/tencent/lyric?mid=${encodeURIComponent(mid)}`;
+    const data = await fetchFirstValidJson<QQMusicLyricResponse>(
+      [
+        `/api/music/vkeys${path}`,
+        `${VKEYS_WORKER_PROXY_BASE}${path}`,
+        `https://api.vkeys.cn${path}`,
+      ],
+      "QQ 音樂歌詞 API",
+      (responseData) =>
+        (responseData.code === 200 || responseData.code === 0) &&
+        Boolean(responseData.data?.lrc?.trim()),
+    );
+    return data?.data?.lrc || "";
+  } catch (error) {
+    console.error("[MusicApi] QQ 音樂歌詞 API 失敗:", error);
+    return "";
+  }
+}
+
+/**
+ * 網易雲曲目已經有 id，直接打 GD 的歌詞接口（省掉一次搜尋）
+ */
+async function getNeteaseLyricById(id: string): Promise<string> {
+  try {
+    const response = await fetch(
+      `https://music-api.gdstudio.xyz/api.php?types=lyric&id=${encodeURIComponent(id)}`,
+    );
+    if (!response.ok) return "";
+    const data = await response.json().catch(() => null);
+    return typeof data?.lyric === "string" ? data.lyric : "";
+  } catch (error) {
+    console.error("[MusicApi] 網易雲歌詞（by id）獲取失敗:", error);
+    return "";
+  }
+}
+
+/**
+ * 拿掉 LRC 裡的 [ti:] [ar:] [al:] [by:] [offset:] [kana:] 這類標頭行
+ * （分享歌曲時歌詞會整段送進聊天，標頭只會白花 token），順便還原常見 HTML 實體
+ */
+function cleanLrc(lrc: string): string {
+  return lrc
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*\[[a-z]+:[^\]]*\]\s*$/i.test(line))
+    .join("\n")
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
 /**
  * 獲取歌詞
- * 優先級：已緩存 → Music.js API → 網易雲 API
+ * 優先級：已緩存 → 落月 QQ 歌詞 → GD 網易雲歌詞（有 id 直接拿，沒有才搜尋）
  */
 export async function getLyrics(track: MusicTrack): Promise<string> {
-  if (track.lrc) return track.lrc;
+  if (track.lrc) return cleanLrc(track.lrc);
 
-  // 1. 嘗試通過 Music.js API 獲取
-  const searchQuery = `${track.name} ${track.artist}`;
-  const apiResult = await searchWithApi(searchQuery);
+  let lrc = "";
 
-  if (apiResult?.lrc) {
-    track.lrc = apiResult.lrc;
-    return apiResult.lrc;
+  // 1. QQ 曲目（播放過的本地曲目也會被換成 qq_ id）：落月歌詞接口
+  const qqMid = extractQQMid(track.id);
+  if (qqMid) {
+    lrc = await getQQMusicLyric(qqMid);
   }
 
-  // 2. Fallback: 網易雲 API（專門的歌詞 endpoint）
-  const cleanArtist = track.artist.split(/[\/,、]/)[0].trim();
-  const neteaseLrc = await fetchLyricsFromNetease(track.name, cleanArtist);
-  if (neteaseLrc) {
-    track.lrc = neteaseLrc;
-    return neteaseLrc;
+  // 2. 網易雲曲目：直接用 id 拿
+  if (!lrc && track.id.startsWith("netease_")) {
+    lrc = await getNeteaseLyricById(track.id.slice("netease_".length));
   }
 
-  return "";
+  // 3. 都沒有：GD 網易雲搜尋歌詞
+  if (!lrc) {
+    const cleanArtist = track.artist.split(/[\/,、]/)[0].trim();
+    lrc = await fetchLyricsFromNetease(track.name, cleanArtist);
+  }
+
+  if (!lrc) return "";
+  track.lrc = cleanLrc(lrc);
+  return track.lrc;
 }
 
 /**
@@ -1002,14 +1010,4 @@ export function getMusicByArtist(artist: string): MusicTrack[] {
   return LOCAL_MUSIC_DB.filter((track) =>
     track.artist.toLowerCase().includes(artist.toLowerCase()),
   );
-}
-
-/**
- * 直接通過歌名搜索並獲取可播放的曲目
- */
-export async function searchAndGetPlayableTrack(
-  musicName: string,
-): Promise<MusicTrack | null> {
-  const apiResult = await searchWithApi(musicName);
-  return apiResult;
 }
