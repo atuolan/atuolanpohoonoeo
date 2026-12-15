@@ -265,12 +265,21 @@ const regeneratePhoto = () => {
   );
   color: white;
   text-align: center;
+  // 說明或提示詞很長時在這裡面捲動，不要蓋到上面的按鈕
+  max-height: 60vh;
+  overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .photo-preview-caption {
   font-size: 16px;
   margin-bottom: 8px;
   font-weight: 500;
+  // 自己寫提示詞生的圖，說明就是整串英文提示詞：預設只顯示幾行
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .photo-preview-date {

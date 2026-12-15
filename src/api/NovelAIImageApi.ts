@@ -560,20 +560,25 @@ export function isArtistUnit(unit: string): boolean {
 export const CHAR_MARKER = "@char";
 export const USER_MARKER = "@user";
 export const NONE_MARKER = "@none";
-const SUBJECT_MARKERS = [CHAR_MARKER, USER_MARKER, NONE_MARKER];
-
-function isMarker(unit: string, marker: string): boolean {
-  return unit.trim().toLowerCase() === marker;
-}
+/**
+ * 找記號：不限要自成一個標籤。模型常寫成「@user 1girl」（漏了逗號）、「@User」、「(@char)」，都要認得。
+ * 前面不能接字母數字（email 之類的不算），後面不能再接字母數字（@username 不算）
+ */
+const MARKER_PATTERN = /(^|[^a-z0-9_@])@(char|user|none)(?![a-z0-9_])/gi;
 
 /** 提示詞裡有沒有標 @char / @user / @none */
 export function readSubjectMarkers(prompt?: string): { char: boolean; user: boolean; none: boolean } {
-  const units = splitPromptUnits(prompt);
-  return {
-    char: units.some((u) => isMarker(u, CHAR_MARKER)),
-    user: units.some((u) => isMarker(u, USER_MARKER)),
-    none: units.some((u) => isMarker(u, NONE_MARKER)),
-  };
+  const found = new Set<string>();
+  for (const match of (prompt || "").matchAll(MARKER_PATTERN)) found.add(match[2].toLowerCase());
+  return { char: found.has("char"), user: found.has("user"), none: found.has("none") };
+}
+
+/** 拿掉提示詞裡的記號，記號旁邊的標籤留著（「@user 1girl」→「1girl」） */
+export function stripSubjectMarkers(prompt?: string): string {
+  return (prompt || "")
+    .replace(MARKER_PATTERN, "$1")
+    // 「(@char)」拿掉記號後剩下的空括號
+    .replace(/[({[]\s*[)}\]]/g, "");
 }
 
 /**
@@ -650,8 +655,7 @@ export function buildPromptParts(
   } = {},
 ): PromptParts {
   const prefix = splitPromptUnits(settings.positivePromptPrefix);
-  const rawBody = splitPromptUnits(imagePrompt);
-  const body = rawBody.filter((u) => !SUBJECT_MARKERS.some((marker) => isMarker(u, marker)));
+  const body = splitPromptUnits(stripSubjectMarkers(imagePrompt));
   const suffix = splitPromptUnits(settings.positivePromptSuffix);
   const notArtist = (unit: string) => !isArtistUnit(unit);
 

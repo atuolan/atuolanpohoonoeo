@@ -315,6 +315,17 @@ describe("提示詞組裝順序", () => {
       "1boy, black hair, reading",
     );
     expect(buildPromptWithTags("no humans, @USER", settings, "", "")).toBe("no humans");
+    // 漏了逗號、大小寫、括號包著也認得，旁邊的標籤留著
+    expect(buildPromptWithTags("@user 1girl, solo, selfie", settings, "1boy, red hair", "pink hair")).toBe(
+      "pink hair, 1girl, solo, selfie",
+    );
+    expect(buildPromptWithTags("1girl, (@User), solo", settings, "red hair", "pink hair")).toBe(
+      "pink hair, 1girl, solo",
+    );
+    // 不是記號的不算：@username、email
+    expect(buildPromptWithTags("@username, a@user.com", settings, "red hair")).toBe(
+      "red hair, @username, a@user.com",
+    );
     // @none：圖裡沒有角色也沒有使用者，誰的外觀都不加
     expect(buildPromptWithTags("@none, scenery, sunset", settings, "1boy, black hair", "1girl, pink hair")).toBe(
       "scenery, sunset",

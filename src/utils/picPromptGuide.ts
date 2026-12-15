@@ -61,6 +61,7 @@ export function describeAppearanceMarkers(tags: AppearanceTags): string {
     `${marker}＝${label}${name?.trim() ? ` ${name.trim()}` : ""}（${appearance || "沒有外觀標籤，外觀照設定自己寫"}）`;
   return [
     `圖裡有誰就在 prompt 寫上他的記號：${item(CHAR_MARKER, "角色", tags.characterName, character)}；${item(USER_MARKER, "使用者", tags.userName, user)}。`,
+    `記號跟其他標籤一樣用逗號隔開（例如 ${USER_MARKER}, 1girl, solo, selfie）。`,
     "程式會把記號換成那個人的外觀標籤，有標籤的人不用自己寫外觀，也不要寫出衝突的髮色、瞳色、髮型。",
     `只寫圖裡真的有的人：只拍使用者就只寫 ${USER_MARKER}，只拍角色就只寫 ${CHAR_MARKER}，兩個都不在（風景、食物、其他人）就寫 ${NONE_MARKER}。是誰拍的不重要，看畫面裡是誰。`,
     "人數照圖裡的人和他們的性別寫（例如 1boy, 1girl）。",
