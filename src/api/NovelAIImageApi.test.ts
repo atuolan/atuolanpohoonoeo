@@ -319,6 +319,10 @@ describe("提示詞組裝順序", () => {
     expect(buildPromptWithTags("@user 1girl, solo, selfie", settings, "1boy, red hair", "pink hair")).toBe(
       "pink hair, 1girl, solo, selfie",
     );
+    expect(buildPromptWithTags("@user1girl, solo, selfie", settings, "1boy, red hair", "pink hair")).toBe(
+      "pink hair, 1girl, solo, selfie",
+    );
+    expect(buildPromptWithTags("@user\u00a01girl, solo", settings, "red hair", "pink hair")).toBe("pink hair, 1girl, solo");
     expect(buildPromptWithTags("1girl, (@User), solo", settings, "red hair", "pink hair")).toBe(
       "pink hair, 1girl, solo",
     );

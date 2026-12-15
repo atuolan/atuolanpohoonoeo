@@ -561,10 +561,10 @@ export const CHAR_MARKER = "@char";
 export const USER_MARKER = "@user";
 export const NONE_MARKER = "@none";
 /**
- * 找記號：不限要自成一個標籤。模型常寫成「@user 1girl」（漏了逗號）、「@User」、「(@char)」，都要認得。
- * 前面不能接字母數字（email 之類的不算），後面不能再接字母數字（@username 不算）
+ * 找記號：不限要自成一個標籤。模型常寫成「@user 1girl」「@user1girl」（漏了逗號、空格）、「@User」、「(@char)」，都要認得。
+ * 前面不能接字母數字（email 之類的不算）；後面不能接字母（@username 不算），可以接數字（@user1girl 是記號黏著 1girl）
  */
-const MARKER_PATTERN = /(^|[^a-z0-9_@])@(char|user|none)(?![a-z0-9_])/gi;
+const MARKER_PATTERN = /(^|[^a-z0-9_@])@(char|user|none)(?![a-z_])/gi;
 
 /** 提示詞裡有沒有標 @char / @user / @none */
 export function readSubjectMarkers(prompt?: string): { char: boolean; user: boolean; none: boolean } {
