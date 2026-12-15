@@ -47,7 +47,7 @@
           />
         </div>
 
-        <div v-if="caption || date || canReadImage || canSetStyleRef" class="photo-preview-info">
+        <div v-if="caption || date || canReadImage || canSetStyleRef || prompt" class="photo-preview-info">
           <div v-if="caption" class="photo-preview-caption">{{ caption }}</div>
           <div v-if="date" class="photo-preview-date">{{ date }}</div>
           <div v-if="canReadImage" class="photo-preview-note">
@@ -59,6 +59,12 @@
             >
               {{ readingImage ? "讀圖中…" : note ? "重新讀圖" : "讀圖" }}
             </button>
+          </div>
+          <div v-if="prompt" class="photo-preview-note">
+            <button class="photo-preview-note-action" @click.stop="showPrompt = !showPrompt">
+              {{ showPrompt ? "收起提示詞" : "看提示詞" }}
+            </button>
+            <div v-if="showPrompt" class="photo-preview-prompt" @click.stop>{{ prompt }}</div>
           </div>
           <div v-if="canSetStyleRef" class="photo-preview-note">
             <span>{{
@@ -104,6 +110,8 @@ interface Props {
   styleRefBusy?: boolean;
   /** 模型寫的畫風筆記 */
   styleNote?: string;
+  /** 生這張圖用的提示詞（模型寫的，@char / @user 是外觀標籤的記號） */
+  prompt?: string;
 }
 
 const props = defineProps<Props>();
@@ -115,12 +123,14 @@ const emit = defineEmits<{
 }>();
 
 const isVisible = ref(props.visible);
+const showPrompt = ref(false);
 
 watch(
   () => props.visible,
   (newVal) => {
     isVisible.value = newVal;
     if (newVal) {
+      showPrompt.value = false;
       document.body.style.overflow = "hidden";
     } else {
       document.body.style.overflow = "";
@@ -273,6 +283,20 @@ const regeneratePhoto = () => {
   font-size: 13px;
   line-height: 1.6;
   color: rgba(255, 255, 255, 0.6);
+}
+
+.photo-preview-prompt {
+  margin-top: 6px;
+  max-height: 30vh;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  word-break: break-word;
+  color: rgba(255, 255, 255, 0.8);
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: pan-y;
 }
 
 .photo-preview-note-action {

@@ -315,6 +315,10 @@ describe("提示詞組裝順序", () => {
       "1boy, black hair, reading",
     );
     expect(buildPromptWithTags("no humans, @USER", settings, "", "")).toBe("no humans");
+    // @none：圖裡沒有角色也沒有使用者，誰的外觀都不加
+    expect(buildPromptWithTags("@none, scenery, sunset", settings, "1boy, black hair", "1girl, pink hair")).toBe(
+      "scenery, sunset",
+    );
   });
 
   it("沒標記的舊提示詞照舊：角色一律加，使用者看「使用 User Tag」", () => {

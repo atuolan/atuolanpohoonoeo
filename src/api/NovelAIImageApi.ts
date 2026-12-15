@@ -554,22 +554,25 @@ export function isArtistUnit(unit: string): boolean {
 }
 
 /**
- * 模型在提示詞裡標記圖裡有誰：@char＝角色、@user＝使用者。
+ * 模型在提示詞裡標記圖裡有誰：@char＝角色、@user＝使用者、@none＝兩個都不在。
  * 標了就只加被標到的人的外觀標籤；一個都沒標（舊的提示詞）照舊：角色一律加、使用者看「使用 User Tag」。
  */
 export const CHAR_MARKER = "@char";
 export const USER_MARKER = "@user";
+export const NONE_MARKER = "@none";
+const SUBJECT_MARKERS = [CHAR_MARKER, USER_MARKER, NONE_MARKER];
 
 function isMarker(unit: string, marker: string): boolean {
   return unit.trim().toLowerCase() === marker;
 }
 
-/** 提示詞裡有沒有標 @char / @user */
-export function readSubjectMarkers(prompt?: string): { char: boolean; user: boolean } {
+/** 提示詞裡有沒有標 @char / @user / @none */
+export function readSubjectMarkers(prompt?: string): { char: boolean; user: boolean; none: boolean } {
   const units = splitPromptUnits(prompt);
   return {
     char: units.some((u) => isMarker(u, CHAR_MARKER)),
     user: units.some((u) => isMarker(u, USER_MARKER)),
+    none: units.some((u) => isMarker(u, NONE_MARKER)),
   };
 }
 
@@ -583,7 +586,7 @@ export function pickSubjectTags(
   userPrompt?: string,
 ): string[][] {
   const markers = readSubjectMarkers(imagePrompt);
-  const marked = markers.char || markers.user;
+  const marked = markers.char || markers.user || markers.none;
   const includeChar = marked ? markers.char : true;
   const includeUser = marked ? markers.user : !!settings.useUserTag;
   return [
@@ -648,7 +651,7 @@ export function buildPromptParts(
 ): PromptParts {
   const prefix = splitPromptUnits(settings.positivePromptPrefix);
   const rawBody = splitPromptUnits(imagePrompt);
-  const body = rawBody.filter((u) => !isMarker(u, CHAR_MARKER) && !isMarker(u, USER_MARKER));
+  const body = rawBody.filter((u) => !SUBJECT_MARKERS.some((marker) => isMarker(u, marker)));
   const suffix = splitPromptUnits(settings.positivePromptSuffix);
   const notArtist = (unit: string) => !isArtistUnit(unit);
 

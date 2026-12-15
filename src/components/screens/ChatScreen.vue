@@ -7234,6 +7234,8 @@ async function runAIResponseOnce(
         appearanceTags: {
           character: getCharacterAppearanceTags(currentCharacter.value),
           user: getUserAppearanceTags(userStore.currentPersona),
+          characterName: currentCharacter.value?.data?.name || props.characterName,
+          userName: userStore.currentPersona?.name,
         },
         // 這一輪模型拿得到查 Danbooru 標籤、畫圖的工具（只有一對一聊天帶工具）
         tagLookup:

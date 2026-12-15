@@ -176,16 +176,22 @@ describe("{{picGuide}} 的 NovelAI 寫法與外觀標籤", () => {
     expect(text).toContain("不會自動加品質詞");
   });
 
-  it("有外觀標籤時列出記號，叫模型圖裡有誰才寫誰、不要寫出衝突的", () => {
+  it("有外觀標籤時列出記號和名字，叫模型圖裡有誰才寫誰、不要寫出衝突的", () => {
     const text = buildPicGuide(makeSettings(), {
-      appearanceTags: { character: "1boy, black hair", user: "1girl, pink hair" },
+      appearanceTags: { character: "1boy, black hair", user: "1girl, pink hair", characterName: "阿克", userName: "艾爾西婭" },
     });
-    expect(text).toContain("@char＝角色（1boy, black hair）");
-    expect(text).toContain("@user＝使用者（1girl, pink hair）");
+    expect(text).toContain("@char＝角色 阿克（1boy, black hair）");
+    expect(text).toContain("@user＝使用者 艾爾西婭（1girl, pink hair）");
     expect(text).toContain("不要寫出衝突");
     expect(text).toContain("只拍使用者就只寫 @user");
+    expect(text).toContain("@none");
     expect(buildPicGuide(makeSettings(), { appearanceTags: { character: " " } })).not.toContain("@char");
-    expect(buildPicGuide(makeSettings(), { appearanceTags: { user: "x" } })).not.toContain("@char＝");
+  });
+
+  it("只有一個人有標籤時兩個記號都列：拍沒標籤的人也要寫記號，才不會硬加另一個人的外觀", () => {
+    const text = buildPicGuide(makeSettings(), { appearanceTags: { character: "1boy, red hair" } });
+    expect(text).toContain("@char＝角色（1boy, red hair）");
+    expect(text).toContain("@user＝使用者（沒有外觀標籤");
   });
 
   it("外觀標籤來源：角色卡的 NAI 欄位優先；使用者串填了就能用", () => {

@@ -5158,6 +5158,7 @@ const showTextVoiceTranscript = ref(true);
     :is-style-ref="isStyleRef"
     :style-ref-busy="styleRefBusy"
     :style-note="styleNote"
+    :prompt="imagePrompt"
     @regenerate="handleRegenerateImage"
     @read-image="emit('readImageNote', id)"
     @toggle-style-ref="emit('toggleStyleRef', id)"

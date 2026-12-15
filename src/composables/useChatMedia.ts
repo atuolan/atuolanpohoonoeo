@@ -505,7 +505,12 @@ export function useChatMedia(deps: {
               reference: reference?.image,
               description: caption || imageDescription?.trim() || "",
               provider,
-              autoTags: describeAppearanceMarkers({ character: characterPrompt, user: userPrompt }),
+              autoTags: describeAppearanceMarkers({
+                character: characterPrompt,
+                user: userPrompt,
+                characterName: deps.currentCharacter.value?.data?.name,
+                userName: userStore.currentPersona?.name,
+              }),
               getPrompts: () => ({ prompt: currentPrompt, negative: currentNegative }),
               setPrompts: (prompt, negative) => {
                 currentPrompt = prompt;

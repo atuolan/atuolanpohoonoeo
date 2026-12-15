@@ -4,7 +4,7 @@
  * - 看圖調整：生完圖讓模型看一眼，不對就改提示詞重畫
  */
 import { getImageProvider, getImageProviderLabel, isImageGenReady } from "@/api/ImageGenApi";
-import { CHAR_MARKER, USER_MARKER, type ImageProvider, type NovelAIImageSettings } from "@/api/NovelAIImageApi";
+import { CHAR_MARKER, NONE_MARKER, USER_MARKER, type ImageProvider, type NovelAIImageSettings } from "@/api/NovelAIImageApi";
 import type { ImageStyleRef } from "@/types/chat";
 import { readTagAttr, NEGATIVE_ATTR_NAMES, TAG_ATTRS_PATTERN } from "@/utils/tagAttr";
 
@@ -40,19 +40,31 @@ export function getUserAppearanceTags(persona?: { naiUserPrompt?: string } | nul
   return persona?.naiUserPrompt?.trim() || "";
 }
 
+/** 外觀標籤與名字：名字讓模型分得清記號指的是誰 */
+export interface AppearanceTags {
+  character?: string;
+  user?: string;
+  characterName?: string;
+  userName?: string;
+}
+
 /**
- * 外觀標籤怎麼用：圖裡有誰就在 prompt 寫 @char / @user，程式換成那個人的外觀標籤。
- * 沒有任何外觀標籤時回傳空字串
+ * 外觀標籤怎麼用：圖裡有誰就在 prompt 寫 @char / @user（都不在寫 @none），程式換成那個人的外觀標籤。
+ * 兩個記號都列出來（就算其中一人沒有標籤）：不然只拍沒標籤的那個人時模型不寫記號，會退回舊做法硬加角色外觀。
+ * 兩個人都沒有外觀標籤時回傳空字串
  */
-export function describeAppearanceMarkers(tags: { character?: string; user?: string }): string {
+export function describeAppearanceMarkers(tags: AppearanceTags): string {
   const character = tags.character?.trim();
   const user = tags.user?.trim();
-  const items = [
-    character && `${CHAR_MARKER}＝角色（${character}）`,
-    user && `${USER_MARKER}＝使用者（${user}）`,
-  ].filter(Boolean);
-  if (!items.length) return "";
-  return `圖裡有誰就在 prompt 寫上他的記號：${items.join("；")}。程式會把記號換成那個人的外觀標籤，自己不用寫外觀，也不要寫出衝突的髮色、瞳色、髮型；圖裡沒有的人不要寫他的記號（只拍使用者就只寫 ${USER_MARKER}，只拍角色就只寫 ${CHAR_MARKER}）。人數照圖裡的人和他們的性別寫（例如 1boy, 1girl）。`;
+  if (!character && !user) return "";
+  const item = (marker: string, label: string, name: string | undefined, appearance: string | undefined) =>
+    `${marker}＝${label}${name?.trim() ? ` ${name.trim()}` : ""}（${appearance || "沒有外觀標籤，外觀照設定自己寫"}）`;
+  return [
+    `圖裡有誰就在 prompt 寫上他的記號：${item(CHAR_MARKER, "角色", tags.characterName, character)}；${item(USER_MARKER, "使用者", tags.userName, user)}。`,
+    "程式會把記號換成那個人的外觀標籤，有標籤的人不用自己寫外觀，也不要寫出衝突的髮色、瞳色、髮型。",
+    `只寫圖裡真的有的人：只拍使用者就只寫 ${USER_MARKER}，只拍角色就只寫 ${CHAR_MARKER}，兩個都不在（風景、食物、其他人）就寫 ${NONE_MARKER}。是誰拍的不重要，看畫面裡是誰。`,
+    "人數照圖裡的人和他們的性別寫（例如 1boy, 1girl）。",
+  ].join("");
 }
 
 /**
@@ -92,7 +104,7 @@ export function buildPicGuide(
     /** 這個聊天的畫風參考圖（有畫風筆記、試過的繪師串時帶上） */
     styleRef?: Pick<ImageStyleRef, "styleNote" | "styleTags" | "artists">;
     /** 生圖時自動加上的外觀標籤（讓模型不要重寫、不要寫出衝突的髮色瞳色） */
-    appearanceTags?: { character?: string; user?: string };
+    appearanceTags?: AppearanceTags;
   } = {},
 ): string {
   if (!isImageGenReady(settings)) return "";
