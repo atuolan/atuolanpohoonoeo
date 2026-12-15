@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applySavedNovelAIImageSettings,
+  buildPromptParts,
   buildPromptWithTags,
   createDefaultNovelAIImageSettings,
   DEFAULT_NEGATIVE_PROMPT,
@@ -78,6 +79,28 @@ describe("官方 NovelAI 請求（params_version 4）", () => {
     expect(p.skip_cfg_above_sigma).toBeNull();
     expect(p.straight_alpha).toBe(true);
     expect(p.image_format).toBe("png");
+  });
+
+  it("角色和使用者同框：外觀各自放進角色提示詞，正負兩邊數量對齊", async () => {
+    const fetchMock = vi.fn(async () => pngResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const settings = makeSettings({ model: "nai-diffusion-4-5-full" });
+    await generateImage("1boy, 1girl, @char, @user, cafe", settings, {
+      characterPrompt: "1boy, black hair",
+      userPrompt: "1girl, pink hair",
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const json = JSON.parse(await ((init.body as FormData).get("request") as Blob).text());
+    const p = json.parameters;
+    expect(json.input.startsWith("1boy, 1girl, cafe")).toBe(true);
+    expect(json.input).not.toContain("black hair");
+    expect(json.input).not.toContain("@char");
+    expect(p.v4_prompt.caption.char_captions.map((c: any) => c.char_caption)).toEqual([
+      "boy, black hair",
+      "girl, pink hair",
+    ]);
+    expect(p.v4_negative_prompt.caption.char_captions).toHaveLength(2);
+    expect(p.characterPrompts.map((c: any) => c.prompt)).toEqual(["boy, black hair", "girl, pink hair"]);
   });
 
   it("V5 快速版固定 14 步、Euler Ancestral、Heavy", async () => {
@@ -270,6 +293,7 @@ describe("提示詞組裝順序", () => {
     const settings = makeSettings({
       positivePromptPrefix: "artist:ningen mame, masterpiece",
       positivePromptSuffix: "artist:ciloranko, depth of field",
+      useUserTag: true,
     });
     const prompt = buildPromptWithTags(
       "1girl, cafe, 1.2::artist:wlop::, smile",
@@ -280,6 +304,43 @@ describe("提示詞組裝順序", () => {
     expect(prompt).toBe(
       "artist:ningen mame, 1.2::artist:wlop::, artist:ciloranko, masterpiece, long black hair, blue eyes, short brown hair, 1girl, cafe, smile, depth of field",
     );
+  });
+
+  it("標了 @char / @user：只加圖裡那個人的外觀，記號本身拿掉", () => {
+    const settings = makeSettings();
+    expect(buildPromptWithTags("1girl, @user, selfie", settings, "1boy, black hair", "1girl, pink hair")).toBe(
+      "1girl, pink hair, selfie",
+    );
+    expect(buildPromptWithTags("@char, 1boy, reading", settings, "1boy, black hair", "1girl, pink hair")).toBe(
+      "1boy, black hair, reading",
+    );
+    expect(buildPromptWithTags("no humans, @USER", settings, "", "")).toBe("no humans");
+  });
+
+  it("沒標記的舊提示詞照舊：角色一律加，使用者看「使用 User Tag」", () => {
+    expect(buildPromptWithTags("sitting", makeSettings(), "red hair", "pink hair")).toBe("red hair, sitting");
+    expect(buildPromptWithTags("sitting", makeSettings({ useUserTag: true }), "red hair", "pink hair")).toBe(
+      "red hair, pink hair, sitting",
+    );
+  });
+
+  it("兩個人同框且能分開時，每個人的外觀放進各自的角色提示詞，不混在一起", () => {
+    const parts = buildPromptParts(
+      "1boy, 1girl, @char, @user, cafe",
+      makeSettings({ positivePromptPrefix: "masterpiece" }),
+      "1boy, black hair",
+      "1girl, pink hair",
+      { separateCharacters: true },
+    );
+    expect(parts.head).toEqual(["masterpiece"]);
+    expect(parts.body).toEqual(["1boy", "1girl", "cafe"]);
+    expect(parts.characters).toEqual(["boy, black hair", "girl, pink hair"]);
+    // 只有一個人時不分開
+    const single = buildPromptParts("1girl, @user", makeSettings(), "1boy", "1girl, pink hair", {
+      separateCharacters: true,
+    });
+    expect(single.characters).toBeUndefined();
+    expect(single.head).toEqual(["1girl", "pink hair"]);
   });
 
   it("沒寫 artist: 的繪師串放前綴，也排在角色外觀前面", () => {

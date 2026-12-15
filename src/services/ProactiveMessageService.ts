@@ -1644,7 +1644,7 @@ export class ProactiveMessageService {
           styleRef: chat.metadata?.imageStyleRef,
           appearanceTags: {
             character: getCharacterAppearanceTags(character),
-            user: getUserAppearanceTags(settingsStore.novelAIImage, userStore.currentPersona),
+            user: getUserAppearanceTags(userStore.currentPersona),
           },
         }),
         // 噗文分享：可以留言的噗＋（有開設定時）最近的噗；面對面模式不帶

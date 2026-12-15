@@ -554,6 +554,45 @@ export function isArtistUnit(unit: string): boolean {
 }
 
 /**
+ * 模型在提示詞裡標記圖裡有誰：@char＝角色、@user＝使用者。
+ * 標了就只加被標到的人的外觀標籤；一個都沒標（舊的提示詞）照舊：角色一律加、使用者看「使用 User Tag」。
+ */
+export const CHAR_MARKER = "@char";
+export const USER_MARKER = "@user";
+
+function isMarker(unit: string, marker: string): boolean {
+  return unit.trim().toLowerCase() === marker;
+}
+
+/** 提示詞裡有沒有標 @char / @user */
+export function readSubjectMarkers(prompt?: string): { char: boolean; user: boolean } {
+  const units = splitPromptUnits(prompt);
+  return {
+    char: units.some((u) => isMarker(u, CHAR_MARKER)),
+    user: units.some((u) => isMarker(u, USER_MARKER)),
+  };
+}
+
+/**
+ * 這張圖要加哪些人的外觀標籤（每個人一組）：有標記照標記，沒標照舊
+ */
+export function pickSubjectTags(
+  imagePrompt: string,
+  settings: Pick<NovelAIImageSettings, "useUserTag">,
+  characterPrompt?: string,
+  userPrompt?: string,
+): string[][] {
+  const markers = readSubjectMarkers(imagePrompt);
+  const marked = markers.char || markers.user;
+  const includeChar = marked ? markers.char : true;
+  const includeUser = marked ? markers.user : !!settings.useUserTag;
+  return [
+    includeChar ? splitPromptUnits(characterPrompt) : [],
+    includeUser ? splitPromptUnits(userPrompt) : [],
+  ].filter((units) => units.length);
+}
+
+/**
  * 按層級組裝最終 prompt：
  * 繪師（前綴裡的 -> 模型 prompt 與後綴裡的）-> 前綴其餘 -> 角色 -> 使用者 -> 主體 -> 後綴
  * 繪師放最前面：NovelAI 越前面的標籤越重，繪師決定整張圖的畫風
@@ -574,11 +613,27 @@ export function buildPromptWithTags(
  * head＝繪師、前綴、角色與使用者外觀（固定的，不能少）
  * body＝模型寫的畫面（越後面越不重要，太長時從這裡的尾巴剪）
  * tail＝後綴
+ * characters＝分開給 NovelAI 的每個人的外觀（V4 起的多角色提示詞）；有它時 head 不含外觀
  */
 export interface PromptParts {
   head: string[];
   body: string[];
   tail: string[];
+  characters?: string[];
+}
+
+/** 多角色提示詞裡寫 girl、boy，不寫 1girl、1boy（人數寫在整體提示詞） */
+function toCharacterCaption(units: string[]): string {
+  const seen = new Set<string>();
+  return units
+    .map((unit) => unit.replace(/^1(girl|boy|other)$/i, "$1"))
+    .filter((unit) => {
+      const key = unit.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join(", ");
 }
 
 export function buildPromptParts(
@@ -586,11 +641,19 @@ export function buildPromptParts(
   settings: NovelAIImageSettings,
   characterPrompt?: string,
   userPrompt?: string,
+  options: {
+    /** 圖裡有兩個人以上時，每個人的外觀分開放（NovelAI V4 起），不混在一起 */
+    separateCharacters?: boolean;
+  } = {},
 ): PromptParts {
   const prefix = splitPromptUnits(settings.positivePromptPrefix);
-  const body = splitPromptUnits(imagePrompt);
+  const rawBody = splitPromptUnits(imagePrompt);
+  const body = rawBody.filter((u) => !isMarker(u, CHAR_MARKER) && !isMarker(u, USER_MARKER));
   const suffix = splitPromptUnits(settings.positivePromptSuffix);
   const notArtist = (unit: string) => !isArtistUnit(unit);
+
+  const subjects = pickSubjectTags(imagePrompt, settings, characterPrompt, userPrompt);
+  const separate = !!options.separateCharacters && subjects.length >= 2;
 
   // 以不區分大小寫方式去重，保留第一次出現的位置
   const seen = new Set<string>();
@@ -608,11 +671,11 @@ export function buildPromptParts(
       ...body.filter(isArtistUnit),
       ...suffix.filter(isArtistUnit),
       ...prefix.filter(notArtist),
-      ...splitPromptUnits(characterPrompt),
-      ...splitPromptUnits(userPrompt),
+      ...(separate ? [] : subjects.flat()),
     ]),
     body: keepNew(body.filter(notArtist)),
     tail: keepNew(suffix.filter(notArtist)),
+    ...(separate && { characters: subjects.map(toCharacterCaption) }),
   };
 }
 
@@ -666,6 +729,7 @@ function buildParameters(
   negativePrompt: string,
   settings: NovelAIImageSettings,
   presets: { ucPresetId: NovelAIUcPresetId; qualityPreset: NovelAIQualityPreset },
+  characters: string[] = [],
 ): object {
   const model = settings.model;
   const isV3 = isV3Model(model);
@@ -740,17 +804,29 @@ function buildParameters(
     legacy_uc: legacyUc,
     normalize_reference_strength_multiple: true,
     inpaintImg2ImgStrength: 1,
-    characterPrompts: [],
+    // 每個人的外觀分開給（網頁版的「角色提示詞」），不會混成一個人
+    characterPrompts: characters.map((prompt) => ({
+      prompt,
+      uc: '',
+      center: { x: 0.5, y: 0.5 },
+      enabled: true,
+    })),
     tag_hint_qt: 1,
     tag_hint_uc_preset: 2,
     ...(isV5 && { straight_alpha: true }),
     v4_prompt: {
-      caption: { base_caption: prompt, char_captions: [] },
+      caption: {
+        base_caption: prompt,
+        char_captions: characters.map((char_caption) => ({ char_caption, centers: [{ x: 0.5, y: 0.5 }] })),
+      },
       use_coords: false,
       use_order: true,
     },
     v4_negative_prompt: {
-      caption: { base_caption: negativePrompt, char_captions: [] },
+      caption: {
+        base_caption: negativePrompt,
+        char_captions: characters.map(() => ({ char_caption: '', centers: [{ x: 0.5, y: 0.5 }] })),
+      },
       legacy_uc: legacyUc,
     },
   };
@@ -1010,14 +1086,16 @@ export async function generateImage(
   }
 
   try {
+    const apiSource = settings.apiSource ?? 'official';
     const promptParts = buildPromptParts(
       prompt,
       settings,
       tagPrompts?.characterPrompt,
       tagPrompts?.userPrompt,
+      // 多角色提示詞是 V4 起的 NovelAI 格式；OpenAI 格式只收一串文字
+      { separateCharacters: apiSource !== 'openai' && !isV3Model(settings.model) },
     );
     const basePrompt = [...promptParts.head, ...promptParts.body, ...promptParts.tail].join(', ');
-    const apiSource = settings.apiSource ?? 'official';
     const openaiModel = settings.openaiModel?.trim() ?? '';
 
     // 品質標籤與負面預設照網頁版在送出前套上；OpenAI 格式只有模型名稱是 NAI 模型才套
@@ -1073,7 +1151,13 @@ export async function generateImage(
         input: finalPrompt,
         model: settings.model,
         action: 'generate',
-        parameters: buildParameters(finalPrompt, negativePrompt, settings, { ucPresetId, qualityPreset }),
+        parameters: buildParameters(
+          finalPrompt,
+          negativePrompt,
+          settings,
+          { ucPresetId, qualityPreset },
+          promptParts.characters,
+        ),
       });
       if (apiSource === 'official') {
         // 官方網頁版 params_version 4 用 multipart/form-data，JSON 放在名為 request 的欄位

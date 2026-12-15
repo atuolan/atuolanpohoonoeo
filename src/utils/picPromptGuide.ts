@@ -4,7 +4,7 @@
  * - 看圖調整：生完圖讓模型看一眼，不對就改提示詞重畫
  */
 import { getImageProvider, getImageProviderLabel, isImageGenReady } from "@/api/ImageGenApi";
-import type { ImageProvider, NovelAIImageSettings } from "@/api/NovelAIImageApi";
+import { CHAR_MARKER, USER_MARKER, type ImageProvider, type NovelAIImageSettings } from "@/api/NovelAIImageApi";
 import type { ImageStyleRef } from "@/types/chat";
 import { readTagAttr, NEGATIVE_ATTR_NAMES, TAG_ATTRS_PATTERN } from "@/utils/tagAttr";
 
@@ -32,13 +32,27 @@ export function getCharacterAppearanceTags(
   return ext?.sd_character_prompt?.positive?.trim() || "";
 }
 
-/** 使用者的外觀標籤：設定裡開了「注入使用者 tag」才加 */
-export function getUserAppearanceTags(
-  settings: Pick<NovelAIImageSettings, "useUserTag">,
-  persona?: { naiUserPrompt?: string } | null,
-): string {
-  if (!settings.useUserTag) return "";
+/**
+ * 使用者人設上的外觀標籤（NAI 使用者串）。填了就能用：模型在 prompt 標 @user 才會加，
+ * 所以不用再開「使用 User Tag」（那個開關只管沒標記的舊提示詞）
+ */
+export function getUserAppearanceTags(persona?: { naiUserPrompt?: string } | null): string {
   return persona?.naiUserPrompt?.trim() || "";
+}
+
+/**
+ * 外觀標籤怎麼用：圖裡有誰就在 prompt 寫 @char / @user，程式換成那個人的外觀標籤。
+ * 沒有任何外觀標籤時回傳空字串
+ */
+export function describeAppearanceMarkers(tags: { character?: string; user?: string }): string {
+  const character = tags.character?.trim();
+  const user = tags.user?.trim();
+  const items = [
+    character && `${CHAR_MARKER}＝角色（${character}）`,
+    user && `${USER_MARKER}＝使用者（${user}）`,
+  ].filter(Boolean);
+  if (!items.length) return "";
+  return `圖裡有誰就在 prompt 寫上他的記號：${items.join("；")}。程式會把記號換成那個人的外觀標籤，自己不用寫外觀，也不要寫出衝突的髮色、瞳色、髮型；圖裡沒有的人不要寫他的記號（只拍使用者就只寫 ${USER_MARKER}，只拍角色就只寫 ${CHAR_MARKER}）。人數照圖裡的人和他們的性別寫（例如 1boy, 1girl）。`;
 }
 
 /**
@@ -88,17 +102,8 @@ export function buildPicGuide(
     '  不想出現在圖裡的東西可以加 negative="英文，逗號分隔"（可省略）。',
   ];
   if (provider === "novelai") lines.push(...buildNovelAIRules(!!settings.modelControlsPrompt));
-  const characterTags = options.appearanceTags?.character?.trim();
-  const userTags = options.appearanceTags?.user?.trim();
-  if (characterTags || userTags) {
-    const tagList = [
-      characterTags && `角色：${characterTags}`,
-      userTags && `使用者：${userTags}`,
-    ].filter(Boolean);
-    lines.push(
-      `  外觀標籤會自動加在 prompt 前面（${tagList.join("；")}），不用再寫，也不要寫出跟它衝突的髮色、瞳色、髮型。`,
-    );
-  }
+  const appearance = describeAppearanceMarkers(options.appearanceTags ?? {});
+  if (appearance) lines.push(`  ${appearance}`);
   if (options.tagLookup && provider === "novelai") {
     lines.push(
       "  不確定標籤怎麼寫時，先用 search_danbooru_tags 工具查正式寫法再寫 prompt；要畫出特定畫風（例如照參考圖）時，用 find_danbooru_artists 找繪師，在 prompt 加 artist:名字。",
@@ -176,7 +181,7 @@ export interface ImageReviewInput {
   prompt: string;
   negativePrompt?: string;
   provider: ImageProvider;
-  /** 程式自動加上的外觀標籤 */
+  /** 外觀標籤怎麼用（describeAppearanceMarkers 的說明） */
   autoTags?: string;
   /** 第幾次檢查（從 1 開始）與上限 */
   round: number;
@@ -203,7 +208,7 @@ export function buildImageReviewPrompt(input: ImageReviewInput): string {
     `負面提示詞：${input.negativePrompt?.trim() || "（沒有）"}`,
   ];
   if (input.autoTags?.trim()) {
-    lines.push(`程式會自動加上的外觀標籤：${input.autoTags.trim()}（不用寫進提示詞）`);
+    lines.push(`${input.autoTags.trim()}重畫時記號要保留、不要寫錯人。`);
   }
   if (input.attempts?.length) {
     lines.push("之前試過、不滿意的版本（不要再寫回一樣的）：");

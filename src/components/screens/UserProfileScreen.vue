@@ -652,7 +652,7 @@ async function handleClearAll() {
                 label="NAI 使用者串"
               />
               <p class="form-hint">
-                需在聊天頁開啟「使用 User Tag」後，生圖時才會注入
+                生圖時畫面裡有你，就會用這串畫你（只畫角色時不會加）
               </p>
             </div>
 

@@ -7233,7 +7233,7 @@ async function runAIResponseOnce(
         // 生圖時自動加上的外觀標籤（跟 useChatMedia 送出時用的同一份）
         appearanceTags: {
           character: getCharacterAppearanceTags(currentCharacter.value),
-          user: getUserAppearanceTags(settingsStore.novelAIImage, userStore.currentPersona),
+          user: getUserAppearanceTags(userStore.currentPersona),
         },
         // 這一輪模型拿得到查 Danbooru 標籤、畫圖的工具（只有一對一聊天帶工具）
         tagLookup:

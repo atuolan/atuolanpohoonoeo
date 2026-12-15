@@ -176,21 +176,23 @@ describe("{{picGuide}} 的 NovelAI 寫法與外觀標籤", () => {
     expect(text).toContain("不會自動加品質詞");
   });
 
-  it("有外觀標籤時列出來，叫模型不要重寫或寫出衝突的", () => {
+  it("有外觀標籤時列出記號，叫模型圖裡有誰才寫誰、不要寫出衝突的", () => {
     const text = buildPicGuide(makeSettings(), {
       appearanceTags: { character: "1boy, black hair", user: "1girl, pink hair" },
     });
-    expect(text).toContain("角色：1boy, black hair");
-    expect(text).toContain("使用者：1girl, pink hair");
-    expect(text).toContain("不要寫出跟它衝突");
-    expect(buildPicGuide(makeSettings(), { appearanceTags: { character: " " } })).not.toContain("外觀標籤會自動加");
+    expect(text).toContain("@char＝角色（1boy, black hair）");
+    expect(text).toContain("@user＝使用者（1girl, pink hair）");
+    expect(text).toContain("不要寫出衝突");
+    expect(text).toContain("只拍使用者就只寫 @user");
+    expect(buildPicGuide(makeSettings(), { appearanceTags: { character: " " } })).not.toContain("@char");
+    expect(buildPicGuide(makeSettings(), { appearanceTags: { user: "x" } })).not.toContain("@char＝");
   });
 
-  it("外觀標籤來源：角色卡的 NAI 欄位優先，使用者要開設定才加", () => {
+  it("外觀標籤來源：角色卡的 NAI 欄位優先；使用者串填了就能用", () => {
     expect(getCharacterAppearanceTags({ data: { extensions: { naiCharacterPrompt: " a ", sd_character_prompt: { positive: "b" } } } })).toBe("a");
     expect(getCharacterAppearanceTags({ data: { extensions: { sd_character_prompt: { positive: "b" } } } })).toBe("b");
     expect(getCharacterAppearanceTags(undefined)).toBe("");
-    expect(getUserAppearanceTags({ useUserTag: false }, { naiUserPrompt: "x" })).toBe("");
-    expect(getUserAppearanceTags({ useUserTag: true }, { naiUserPrompt: " x " })).toBe("x");
+    expect(getUserAppearanceTags({ naiUserPrompt: " x " })).toBe("x");
+    expect(getUserAppearanceTags(null)).toBe("");
   });
 });

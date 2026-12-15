@@ -6,11 +6,12 @@ import {
   isImageGenReady,
   type ImageGenResponse,
 } from "@/api/ImageGenApi";
-import type { ImageProvider } from "@/api/NovelAIImageApi";
+import { pickSubjectTags, type ImageProvider } from "@/api/NovelAIImageApi";
 import type { ImageStyleRef } from "@/types/chat";
 import {
   buildImageReviewPrompt,
   extractArtistTags,
+  describeAppearanceMarkers,
   getCharacterAppearanceTags,
   getSelfReviewMaxRounds,
   getUserAppearanceTags,
@@ -81,7 +82,7 @@ export function useChatMedia(deps: {
   }
 
   function getUserPrompt(): string {
-    return getUserAppearanceTags(settingsStore.novelAIImage, userStore.currentPersona);
+    return getUserAppearanceTags(userStore.currentPersona);
   }
 
   function handleMediaSelect(
@@ -504,7 +505,7 @@ export function useChatMedia(deps: {
               reference: reference?.image,
               description: caption || imageDescription?.trim() || "",
               provider,
-              autoTags: [characterPrompt, userPrompt].filter(Boolean).join(", "),
+              autoTags: describeAppearanceMarkers({ character: characterPrompt, user: userPrompt }),
               getPrompts: () => ({ prompt: currentPrompt, negative: currentNegative }),
               setPrompts: (prompt, negative) => {
                 currentPrompt = prompt;
@@ -680,7 +681,10 @@ export function useChatMedia(deps: {
       return {
         imageBase64: result.imageBase64,
         mimeType: result.mimeType || "image/png",
-        autoTags: [characterPrompt, userPrompt].filter(Boolean).join(", "),
+        // 這張實際加上的外觀標籤（照 prompt 裡的 @char / @user）
+        autoTags: pickSubjectTags(request.prompt, imageSettings, characterPrompt, userPrompt)
+          .map((units) => units.join(", "))
+          .join(" / "),
         providerLabel: getImageProviderLabel(getImageProvider(imageSettings)),
       };
     } finally {
