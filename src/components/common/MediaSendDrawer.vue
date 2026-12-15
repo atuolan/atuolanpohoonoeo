@@ -240,9 +240,17 @@
               rows="6"
             ></textarea>
 
+            <div class="subject-markers">
+              <span>圖裡有誰：</span>
+              <button type="button" @click="insertSubjectMarker('@user')">@user 只有我</button>
+              <button type="button" @click="insertSubjectMarker('@char')">@char 只有角色</button>
+              <button type="button" @click="insertSubjectMarker('@char, @user')">兩個都有</button>
+              <button type="button" @click="insertSubjectMarker('@none')">@none 都沒有</button>
+            </div>
+
             <div class="modal-tips">
               <Lightbulb :size="16" />
-              <span>使用英文標籤效果更好，用逗號分隔不同元素</span>
+              <span>使用英文標籤效果更好，用逗號分隔不同元素。寫上 @user、@char 只會加那個人的外觀標籤（兩個都有時會分開畫，不會混在一起）；都沒寫就照舊：角色外觀一定加，使用者外觀要開「使用 User Tag」才加</span>
             </div>
           </div>
 
@@ -299,6 +307,15 @@ const imageLoadError = ref(false);
 // AI 文生圖模態框
 const showAIGenerateModal = ref(false);
 const aiPrompt = ref('');
+
+/** 在提示詞最前面加上「圖裡有誰」的記號（換掉原本寫的記號） */
+function insertSubjectMarker(marker: string) {
+  const rest = aiPrompt.value
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^@(char|user|none)$/i.test(part));
+  aiPrompt.value = [marker, ...rest].join(', ');
+}
 
 // 真實圖片上傳
 const showImagePreviewModal = ref(false);
@@ -704,6 +721,30 @@ const confirmAIGenerate = () => {
 
     &::placeholder {
       color: #9ca3af;
+    }
+  }
+
+  .subject-markers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    font-size: 13px;
+    color: #6b7280;
+
+    button {
+      padding: 4px 10px;
+      border: 1px solid #e5e7eb;
+      border-radius: 999px;
+      background: #fff;
+      color: #374151;
+      font-size: 12px;
+      cursor: pointer;
+
+      &:active {
+        background: #f3f4f6;
+      }
     }
   }
 
