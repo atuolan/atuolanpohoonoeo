@@ -4,7 +4,7 @@
  * 省電：倉鼠跑滾輪只用 CSS 換兩張圖（opacity），不用計時器；籠子在畫面外就停。
  */
 import { BEAGLE_DOG_ART, BLACK_SHIBA_DOG_ART, CORGI_DOG_ART, PUG_DOG_ART } from "./dogBreedArt";
-import { CAT_ART, CAT_H, CAT_W, CAT_ZZZ, CAT_ZZZ_SPOT, type CagePose, type CatPose, type HamsterPose, type PetSpecies } from "./houseCat";
+import { CAT_ART, CAT_H, CAT_W, CAT_ZZZ, CAT_ZZZ_SPOT, type CagePose, type CatPose, type PetSpecies } from "./houseCat";
 
 // ===== 狗：格子 47×33（使用者畫的），畫面上一格 6/11 點，面向右，腳底在最下面一列 =====
 
@@ -913,82 +913,6 @@ export const FERRET_RUN: string[][] = [
   ],
 ];
 
-/** 雪貂舞：開心跳起來、翻肚打滾，兩張輪流（CSS 換，不用計時器） */
-export const FERRET_DANCE: Record<"dance-a" | "dance-b", string[]> = {
-  "dance-a": [
-    "........................................................",
-    "........................................................",
-    "........................................................",
-    "....ooooo...............................................",
-    "....oddddooo............................................",
-    "....odddddddo............................oo.............",
-    "....oddddddddo..........................ohhoo...........",
-    ".....oddddddddo........................oohhhwooo........",
-    ".....ooddddddddo..................ooooohhhwwwwwwo.......",
-    "......ooddddddddo................owwhhhhhwwwwwwwoooo....",
-    ".......oodddddddo...............owwpphhhwwwooowwwwpo....",
-    "........odddddbbbo..............owppphhhwwowwwwwwwpo....",
-    ".........odddbbbbo....oooo......owpphhhwwwowwwwwwwwo....",
-    ".........odddbbbbbooooohhhooo...owpphhhwwwwwwwwwwwwo....",
-    "..........oddbbbbbooohhhhhhhso..owwphhhwwwwwwwwpppo.....",
-    "..........oddbbbbbddbhhhhhhhssoooowwhhwwwwwwwwwpppo.....",
-    "...........odbbbbbdbbbhhhhhhhssoooohhwwwwwwwwwwppo......",
-    "...........obbbbbdbbbbhhhhhhhhbbbbbbwwwwwwwwwwwwoo......",
-    "............ossbddbbbbbhhhhhhhbbbbbbbbwwwwwwwwwoo.......",
-    ".............ossdbbbbbbbhhhhhhhbbbbbbbbbbbwwoooo........",
-    "..............oossbbbbbbbwwwhhhhhwwwwwbbboooddoo........",
-    "...............osssbbbbbbwwwwhhhhwwwwwwboddddddoooo.....",
-    "...............osssssbbbbwwwwwhhhhwwwwdddddddddoddo.....",
-    "...............odssssssssswwwhhhhhwwssdddddddoodddo.....",
-    "...............oddssssssssbwbbhhhhhssddddddooodddoo.....",
-    "...............oddddsssssobbbbbhhhsssddddoo...ooo.......",
-    "................odddddssoobbbbbbhsssddddo...............",
-    "................oddddddoooobbbbbbsssdooo................",
-    "................oddddooodoooooooooooo...................",
-    ".................oddddooo..ooddoo.......................",
-    ".................oododo....odddo........................",
-    "...................ooo....ooddoo........................",
-    "..........................oddoo.........................",
-    "..........................ooo...........................",
-  ],
-  "dance-b": [
-    "........................................................",
-    "........................................................",
-    "........................................................",
-    "........................................................",
-    "........................................................",
-    "..............oooo......................................",
-    "...........ooobbbbo.....................................",
-    "..........obbbbbbbo.....................................",
-    "........oossbbbbbbo...........oo........................",
-    ".......oossssbbbboo...oooo...oddo.......................",
-    "......oosssssshhho...oodddoo.odddo......................",
-    "......osssssssshoo..oddddddo.odddo......................",
-    "......ossssssssso...oodddddo.oodddo.....................",
-    ".....oosssssssso.....oddddoo.oddddo..ooppoo.............",
-    ".....ossssssssso.....oddddooodddddo.owwppwwo............",
-    ".....ossssssssoo....odddddooodddddoowwwwwwwwo...........",
-    ".....ossssssssoo...oddddddwwwwwddooowwwwwwwwwo..........",
-    ".....oossssssssoooobbddddwwwwwwwwwowwpwwwwowwhoo........",
-    "......ossssssssoobbbbbbbwwwwwwwwwwwwpppwwwwohwho........",
-    "......odsssssssbbbbbbbbbwwwwwwwwwwwwppppwwwohhooo.......",
-    "......oddsssssdbbbbbbbwwwwwwwwwwwwwwppppwwwwwhhwwo......",
-    ".......oddsssddbbbbbwwwwwwddwwwwwwwwwwwwwwwwhhppwwo.....",
-    "........odddddbbbbbwwwwwoddddowwwwwwwwwwwwwwhhpppwo.....",
-    ".........oddddbbbbbwwwwwodddddowwwwwwwwwwwwwhhpppwo.....",
-    ".........oodddbbbbbwwwwwwodddddowwwwwwwwwwwwhpppwwo.....",
-    "..........ooddbbbbbwwwwwwwdddddddwwwwwwwwwwwbwwwwo......",
-    "...........oddbbbbbwwwwwwbbdddddddwwbbbwwwbbbbwoo.......",
-    "...........odddbbbbbbbbbbbbddddddddbbbbbbbbbboo.........",
-    "............odddbbdbbbbbbbbodddddddbbbbbbbboo...........",
-    ".............odddddddbbbbbbbodddddddbbbbboo.............",
-    "..............oddddddddbbbbbboddddddbbboo...............",
-    "...............ooddddddbbbbbboddddooooo.................",
-    ".................ooodddbbboooooooo......................",
-    "...................oooooooo.............................",
-  ],
-};
-
 /** 睡覺時頭上的 zZ（格子圖，和它在朝右的圖上的位置） */
 export interface WalkerZzz {
   rows: string[];
@@ -1029,8 +953,6 @@ export function walkerArt(species: PetSpecies, color?: string): WalkerArt {
 
 // ===== 倉鼠：11×9 =====
 
-export const HAMSTER_W = 11;
-export const HAMSTER_H = 9;
 
 /** sit、eat 是正面；sleep、run-a、run-b 是側面（面向右） */
 export const HAMSTER_ART: Record<"sit" | "eat" | "sleep" | "run-a" | "run-b", string[]> = {
@@ -1091,20 +1013,10 @@ export const HAMSTER_ART: Record<"sit" | "eat" | "sleep" | "run-a" | "run-b", st
   ],
 };
 
-/** 倉鼠在籠子裡現在用哪幾張圖（跑滾輪是兩張輪流） */
-export function hamsterFrames(pose: HamsterPose): (keyof typeof HAMSTER_ART)[] {
-  return pose === "run" ? ["run-a", "run-b"] : [pose];
-}
-
-// ===== 倉鼠籠：26×20，滾輪 11×11 =====
+// ===== 倉鼠籠：26×20（滾輪是動畫畫的，在 petAnim/caged.ts） =====
 
 export const CAGE_W = 26;
 export const CAGE_H = 20;
-/** 滾輪在籠子裡的哪裡（左上角）；跑步的倉鼠、坐著的倉鼠在哪 */
-export const CAGE_WHEEL = { x: 13, y: 3 };
-export const CAGE_RUNNER = { x: 13, y: 5 };
-export const CAGE_SITTER = { x: 2, y: 7 };
-
 export const CAGE_PALETTE: Record<string, string> = {
   o: "#4A3328",
   g: "#A9B4C2",
@@ -1119,7 +1031,7 @@ export const CAGE_PALETTE: Record<string, string> = {
 };
 
 /** back：木屑和滾輪的腳（畫在倉鼠後面）；front：鐵絲和底盤（畫在倉鼠前面） */
-export const CAGE_ART: Record<"back" | "front" | "wheel-a" | "wheel-b", string[]> = {
+export const CAGE_ART: Record<"back" | "front", string[]> = {
   "back": [
     "..........................",
     "..........................",
@@ -1163,32 +1075,6 @@ export const CAGE_ART: Record<"back" | "front" | "wheel-a" | "wheel-b", string[]
     "opppppppppppppppppppppppdo",
     "oddddddddddddddddddddddddo",
     ".oooooooooooooooooooooooo.",
-  ],
-  "wheel-a": [
-    "...ooooo...",
-    "..orrrrro..",
-    ".or..s..ro.",
-    "orr..s..rro",
-    "or...s...ro",
-    "orsssmsssro",
-    "or...s...ro",
-    "orr..s..rro",
-    ".or..s..ro.",
-    "..orrrrro..",
-    "...ooooo...",
-  ],
-  "wheel-b": [
-    "...ooooo...",
-    "..orrrrro..",
-    ".ors...sro.",
-    "orrs...srro",
-    "or..s.s..ro",
-    "or...m...ro",
-    "or..s.s..ro",
-    "orrs...srro",
-    ".ors...sro.",
-    "..orrrrro..",
-    "...ooooo...",
   ],
 };
 
@@ -1500,42 +1386,13 @@ export const STASH_ART = {
 
 export type CagedSpecies = "hamster" | "guineaPig" | "glider" | "snake";
 
-/** 籠子的後面、前面（倉鼠籠另外有滾輪）和調色盤 */
+/** 籠子的後面、前面和調色盤 */
 export const CAGE_DEFS: Record<CagedSpecies, { back: string[]; backOff?: string[]; front: string[]; palette: Record<string, string> }> = {
   hamster: { back: [], front: [], palette: CAGE_PALETTE },
   guineaPig: { back: PEN_ART.back, front: PEN_ART.front, palette: PEN_PALETTE },
   glider: { back: TALL_ART.back, front: TALL_ART.front, palette: TALL_PALETTE },
   snake: { back: TANK_ART.back, backOff: TANK_ART["back-off"], front: TANK_ART.front, palette: TANK_PALETTE },
 };
-
-/** 籠子裡的動物：用哪幾張圖（兩張就是輪流換）、放在籠子的哪裡、大小、要不要原地跳 */
-export interface CageSprite {
-  frames: string[];
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  hop?: boolean;
-}
-
-/** 這個姿勢畫什麼（回傳圖的名字，畫面那邊照花色畫好）。null = 看不到（蜜袋鼯窩在睡袋裡） */
-export function cageSprite(species: CagedSpecies, pose: CagePose): CageSprite | null {
-  if (species === "hamster") {
-    const run = pose === "run";
-    const at = run ? CAGE_RUNNER : CAGE_SITTER;
-    return { frames: hamsterFrames(pose as HamsterPose), x: at.x, y: at.y, w: HAMSTER_W, h: HAMSTER_H };
-  }
-  if (species === "guineaPig") {
-    const frame = pose === "eat" ? "eat" : pose === "sleep" ? "sleep" : "sit";
-    return { frames: [frame], x: 3, y: 8, w: 13, h: 8, hop: pose === "popcorn" };
-  }
-  if (species === "glider") {
-    if (pose === "pouch") return null;
-    if (pose === "climb") return { frames: ["glide"], x: 7, y: 3, w: 9, h: 8, hop: true };
-    return { frames: ["sit"], x: 3, y: 4, w: 9, h: 8 };
-  }
-  return pose === "stretch" ? { frames: ["stretch"], x: 4, y: 9, w: 14, h: 7 } : { frames: ["coil"], x: 4, y: 9, w: 14, h: 7 };
-}
 
 /** 籠子裡的動物的圖（照種類） */
 export function cagedArt(species: CagedSpecies): Record<string, string[]> {

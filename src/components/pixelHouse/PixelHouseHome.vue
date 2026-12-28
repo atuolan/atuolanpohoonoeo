@@ -15,8 +15,11 @@ import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } fr
 import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
 import { pixelSvg } from "./pixelArt";
 import HouseCatSheet from "./HouseCatSheet.vue";
+import HouseCage from "./HouseCage.vue";
 import HousePet from "./HousePet.vue";
 import HousePetToy from "./HousePetToy.vue";
+import PixelActor from "./PixelActor.vue";
+import { cagedPalette, GliderRider, makeCaged, type CagedPet, type CageCue } from "./petAnim/caged";
 import { createPetClock } from "./petAnim/clock";
 import type { TrickDef } from "./petMood";
 import {
@@ -42,9 +45,6 @@ import {
   CAGE_H,
   CAGE_PALETTE,
   CAGE_W,
-  CAGE_WHEEL,
-  cagedArt,
-  cageSprite,
   cageTopRow,
   DOG_BOWL_PALETTE,
   PAD_ART,
@@ -727,7 +727,7 @@ function onPadTap() {
 // ----- 直接跟牠互動：點了冒小選單、抱起來放到別處、玩玩具 -----
 
 /** 牠頭上的小選單 */
-const petMenu = ref<{ id: string; mode: "main" | "trick" } | null>(null);
+const petMenu = ref<{ id: string; mode: "main" | "trick" | "cage" } | null>(null);
 /** 手指放下去之前選單是不是就開著（再點一次是收起來） */
 let menuWas = "";
 /** 正在被抱著的那隻 */
@@ -977,30 +977,62 @@ const cageBacks = Object.fromEntries(
     return [sp, { back: pixelSvg(d.back, d.palette), backOff: pixelSvg(d.backOff ?? d.back, d.palette), front: pixelSvg(d.front, d.palette) }];
   }),
 ) as Record<CagedSpecies, { back: string; backOff: string; front: string }>;
-const cagedImageCache = new Map<string, Record<string, string>>();
-function cagedImages(species: CagedSpecies, color: PetColor) {
-  const key = `${species}:${color}`;
-  let imgs = cagedImageCache.get(key);
-  if (!imgs) {
-    const palette = SPECIES_COLORS[species][color]?.palette ?? {};
-    imgs = Object.fromEntries(Object.entries(cagedArt(species)).map(([k, rows]) => [k, pixelSvg(rows, palette)]));
-    cagedImageCache.set(key, imgs);
+/** 籠子裡的動物：每隻一個，自己過自己的生活（動作在 petAnim/caged.ts） */
+const cageActors = new Map<string, CagedPet>();
+function cageActor(id: string, species: CagedSpecies): CagedPet {
+  const key = `${species}:${id}`;
+  let a = cageActors.get(key);
+  if (!a) {
+    a = makeCaged(species);
+    a.still = still.value;
+    a.onVoice = (text) => sayFrom(id, text);
+    cageActors.set(key, a);
   }
-  return imgs;
+  return a;
+}
+const cagePalettes = new Map<string, Record<string, string>>();
+function cagePaletteOf(species: CagedSpecies, color: PetColor) {
+  const key = `${species}:${color}`;
+  let p = cagePalettes.get(key);
+  if (!p) cagePalettes.set(key, (p = cagedPalette(SPECIES_COLORS[species][color]?.palette ?? {})));
+  return p;
+}
+/** 籠子冒出來的字（嗶嗶！）、愛心 */
+const cageVoice = ref<{ id: string; text: string } | null>(null);
+const cageFx = ref<{ id: string; kind: string; key: number } | null>(null);
+let voiceTimer: ReturnType<typeof setTimeout> | null = null;
+let cageFxTimer: ReturnType<typeof setTimeout> | null = null;
+function sayFrom(id: string, text: string) {
+  cageVoice.value = { id, text };
+  if (voiceTimer) clearTimeout(voiceTimer);
+  voiceTimer = setTimeout(() => (cageVoice.value = null), 1100);
+}
+/** 有人理籠子裡的那隻：牠馬上反應，冒愛心 */
+function cueCage(id: string, what: CageCue) {
+  const sp = pets.catById(id)?.species;
+  if (!sp) return;
+  cageActors.get(`${sp}:${id}`)?.cue(what);
+  petClock.wake();
+  if (what === "hello" || what === "beep") return;
+  cageFx.value = { id, kind: what === "bite" ? "annoyed" : "heart", key: Date.now() };
+  if (cageFxTimer) clearTimeout(cageFxTimer);
+  cageFxTimer = setTimeout(() => (cageFx.value = null), 1600);
 }
 
 /** 蜜袋鼯在他身上的位置：肩上（面向的那一側後面一點）、口袋（腰的高度，只露出上半身） */
 const gliderStyle = computed(() => {
+  const g = gliderOnHim.value;
   const w = spriteSize.value.w;
   const h = spriteSize.value.h;
   // 坐著的時候他整個往下移
   const drop = seatShift.value ? u(seatShift.value.drop) : 0;
   const side = life.facing.value > 0 ? -1 : 1;
-  if (gliderOnHim.value?.where === "pocket") {
-    return { left: `${side * w * 0.12 - u(4.5)}px`, top: `${-h * 0.36 + drop}px`, width: `${u(9)}px`, height: `${u(4)}px` };
-  }
-  return { left: `${side * w * 0.36 - u(4.5)}px`, top: `${-h * 0.57 + drop}px`, width: `${u(9)}px`, height: `${u(8)}px` };
+  const at = g?.where === "pocket" ? { x: side * w * 0.12, y: -h * 0.36 + drop + u(4) } : { x: side * w * 0.36, y: -h * 0.57 + drop + u(8) };
+  const foot = g?.rider.at ?? { x: 0, y: 0 };
+  return { left: `${at.x - u(foot.x / 2)}px`, top: `${at.y - u(foot.y / 2 + 0.5)}px`, width: `${u(CAGE_W)}px`, height: `${u(CAGE_H)}px` };
 });
+const riders = { shoulder: new GliderRider("shoulder"), pocket: new GliderRider("pocket") };
+riders.shoulder.still = riders.pocket.still = still.value;
 /** 他現在有空讓蜜袋鼯爬上來：在家、醒著、沒在泡澡、沒在陪狗散步 */
 const residentFree = computed(() => isHome.value && !lying.value && !soaking.value && !walkUntil.value);
 /** 跑到他身上的蜜袋鼯（一次一隻）：晚上在肩上、白天在口袋裡 */
@@ -1009,15 +1041,12 @@ const gliderOnHim = computed(() => {
   for (const c of pets.home.value.cats) {
     if (c.species !== "glider" || awayUntil(c) > t) continue;
     const where = gliderOut(c, scene.value, catListless(catLevels(c, t), !!c.sickSince), t, residentFree.value);
-    if (where) return { cat: c, where, src: cagedImages("glider", c.color)[where === "pocket" ? "sit" : "glide"] };
+    if (where) return { cat: c, where, rider: riders[where], palette: cagePaletteOf("glider", c.color) };
   }
   return null;
 });
 
-/**
- * 每個籠子現在的樣子。住籠子的不走路、沒有自己的計時器：跟著時鐘（一分鐘一次）重算姿勢；
- * 倉鼠跑滾輪是 CSS 輪流換兩張圖、天竺鼠開心時原地跳，籠子在畫面外就停。
- */
+/** 每個籠子現在的樣子。大概在做什麼（跑滾輪、吃、睡）跟著時鐘一分鐘算一次，細的動作在 petAnim/caged.ts */
 const cages = computed(() => {
   const t = now.value.getTime();
   const fridge = isHome.value && life.act.value === "fridge" && !life.walking.value;
@@ -1036,9 +1065,6 @@ const cages = computed(() => {
       const listless = catListless(levels, !!c.sickSince);
       const onHim = gliderOnHim.value?.cat.id === c.id;
       const pose = cagedPose(c, scene.value, listless, t, levels.mood);
-      const sprite = away || onHim ? null : cageSprite(species, pose);
-      const imgs = cagedImages(species, c.color);
-      const run = species === "hamster" && pose === "run";
       const backs = cageBacks[species];
       const label = away
         ? "在醫院"
@@ -1049,18 +1075,17 @@ const cages = computed(() => {
             : ({ run: "在跑滾輪", sleep: "在睡覺", eat: "在吃東西", popcorn: "開心地跳起來", pouch: "窩在睡袋裡", climb: "在籠子裡爬", coil: "盤著", stretch: "伸長身子" } as Record<string, string>)[pose] ?? "醒著";
       return {
         cat: c,
-        away,
-        run: run && !away,
-        hop: !!sprite?.hop,
-        wheel: species === "hamster",
+        species,
+        pose,
+        actor: away || onHim ? null : cageActor(c.id, species),
+        palette: cagePaletteOf(species, c.color),
         back: species === "snake" && c.lampUntil <= t ? backs.backOff : backs.back,
         front: backs.front,
-        frames: sprite ? sprite.frames.map((f) => imgs[f]) : [],
         // 天竺鼠：他開冰箱時嗶嗶叫討菜
         beep: species === "guineaPig" && fridge && !away && !c.sickSince,
-        sick: !!c.sickSince,
+        sick: !!c.sickSince && !away,
         /** 籠子看得到的頂端（頭上的圖示、嗶嗶叫的泡泡放這裡） */
-        topStyle: { top: `${u(topRow) - 14}px` },
+        top: u(topRow) - 14,
         x: stripX(spot),
         style: {
           left: `${u(stripX(spot))}px`,
@@ -1068,21 +1093,69 @@ const cages = computed(() => {
           width: `${u(CAGE_W)}px`,
           height: `${u(CAGE_H)}px`,
         },
-        spriteStyle: sprite ? { left: `${u(sprite.x)}px`, top: `${u(sprite.y)}px`, width: `${u(sprite.w)}px`, height: `${u(sprite.h)}px` } : {},
         label,
       };
     });
 });
 
-/** 點籠子：天竺鼠在討菜就直接餵一份蔬菜；不然打開照顧牠的面板 */
+watch(
+  () => cages.value.map((c) => `${c.cat.id}:${c.pose}:${c.beep}`).join(),
+  () => {
+    for (const c of cages.value) {
+      if (!c.actor) continue;
+      c.actor.pose = c.pose;
+      if (c.beep) cueCage(c.cat.id, "beep");
+    }
+  },
+  { immediate: true },
+);
+
+/** 點籠子：天竺鼠在討菜就直接餵一份蔬菜；不然牠過來看你，冒出小選單 */
 function onCageTap(c: (typeof cages.value)[number]) {
   if (editMode.value) return;
-  if (c.beep) {
-    const why = pets.care(c.cat.id, "treat");
-    play.showNotice(why ?? `${c.cat.name}吃到蔬菜了，開心地跳起來`);
+  const open = menuWas === c.cat.id;
+  menuWas = "";
+  if (!c.actor) {
+    openCatSheet(c.cat.id);
     return;
   }
-  openCatSheet(c.cat.id);
+  if (c.beep) {
+    onCageMenu(c, "treat");
+    return;
+  }
+  cueCage(c.cat.id, "hello");
+  petMenu.value = open ? null : { id: c.cat.id, mode: "cage" };
+}
+function cageMenu(species: CagedSpecies) {
+  const treat = { hamster: "葵花子", guineaPig: "蔬菜", glider: "麵包蟲", snake: "" }[species];
+  return [{ id: "care", label: "照顧" }, { id: "pet", label: "摸摸" }, ...(treat ? [{ id: "treat", label: `餵${treat}` }] : [])];
+}
+function onCageMenu(c: (typeof cages.value)[number], what: string) {
+  const { id, name } = c.cat;
+  if (what === "care") {
+    petMenu.value = null;
+    openCatSheet(id);
+    return;
+  }
+  const why = pets.care(id, what as CatCare);
+  if (why === "bite") {
+    petMenu.value = null;
+    cueCage(id, "bite");
+    play.showNotice(`被咬了一口！${name}還跟你不太熟，多餵幾次葵花子`);
+    return;
+  }
+  if (why) {
+    play.showNotice(why);
+    return;
+  }
+  cueCage(id, what as CageCue);
+  play.showNotice(cageThanks(c.species, what as CatCare, name));
+}
+/** 照顧完籠子裡的那隻說什麼 */
+function cageThanks(sp: CagedSpecies, kind: CatCare, name: string): string {
+  if (kind === "wash") return sp === "snake" ? "噴好水了，飼養箱濕濕的" : sp === "glider" ? "籠子清乾淨了" : "換好木屑了，籠子乾乾淨淨";
+  if (kind === "treat") return sp === "guineaPig" ? `${name}吃到蔬菜，開心地跳起來` : sp === "glider" ? `${name}抱著麵包蟲吃得好開心` : `${name}抱著葵花子啃得好開心`;
+  return sp === "snake" ? `${name}慢慢纏在你手上，涼涼的` : `${name}瞇起眼睛，好像很舒服`;
 }
 
 /** 雪貂藏起來的東西：露出一角，點了找到 */
@@ -1113,7 +1186,6 @@ const ferretBowlStyle = computed(() => ({
   width: `${u(BOWL_ART.empty[0].length)}px`,
   height: `${u(BOWL_ART.empty.length)}px`,
 }));
-const cageWheelStyle = computed(() => ({ left: `${u(CAGE_WHEEL.x)}px`, top: `${u(CAGE_WHEEL.y)}px`, width: `${u(11)}px`, height: `${u(11)}px` }));
 function cageOnScreen(x: number): boolean {
   const left = u(x) + stripOffset.value - scrollX.value;
   return left > -u(CAGE_W) && left < stageW.value;
@@ -1191,13 +1263,12 @@ function careCat(id: string, kind: CatCare) {
     // 倉鼠：在籠子裡，沒有動畫，照顧完面板留著
     void catAction(() => {
       const why = pets.care(id, kind);
+      if (why === "bite") cueCage(id, "bite");
       if (why === "bite") return "被咬了一口！牠還跟你不太熟，多餵幾次葵花子";
       if (why) return why;
-      const sp = pets.catById(id)?.species;
-      if (kind === "wash") return sp === "snake" ? "噴好水了，飼養箱濕濕的" : sp === "glider" ? "籠子清乾淨了" : "換好木屑了，籠子乾乾淨淨";
-      if (kind === "treat")
-        return sp === "guineaPig" ? "牠吃到蔬菜，開心地跳起來" : sp === "glider" ? "牠抱著麵包蟲吃得好開心" : "牠抱著葵花子啃得好開心";
-      return sp === "snake" ? "牠慢慢纏在你手上，涼涼的" : "牠瞇起眼睛，好像很舒服";
+      const c = pets.catById(id);
+      if (kind === "pet" || kind === "treat") cueCage(id, kind);
+      return cageThanks(c?.species as CagedSpecies, kind, c?.name || "牠");
     });
     return;
   }
@@ -2082,8 +2153,7 @@ onUnmounted(() => {
   stopSpotlight();
   resizeObs?.disconnect();
   stopTimers();
-  if (walkTimer) clearTimeout(walkTimer);
-  if (greetTimer) clearTimeout(greetTimer);
+  for (const t of [walkTimer, greetTimer, voiceTimer, cageFxTimer]) if (t) clearTimeout(t);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   if (longPressTimer) clearTimeout(longPressTimer);
   window.removeEventListener(CHAT_UNREAD_CHANGED_EVENT, onChatEvent);
@@ -2267,15 +2337,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :style="spriteStyle"
         />
         <!-- 蜜袋鼯跑到他身上：晚上在肩上、白天從口袋探出頭 -->
-        <span
-          v-if="gliderOnHim && !editMode"
-          class="ph-me-pet"
-          :class="`is-${gliderOnHim.where}`"
-          :style="gliderStyle"
-          aria-hidden="true"
-        >
-          <img :src="gliderOnHim.src" alt="" draggable="false" :style="{ width: `${u(9)}px`, height: `${u(8)}px` }" />
-        </span>
+        <PixelActor v-if="gliderOnHim && !editMode && !(gliderOnHim.where === 'pocket' && dollPoseKey === 'back')" :clock="petClock" :actor="gliderOnHim.rider" :palette="gliderOnHim.palette" :visible="meVisible" class="ph-me-rider" :style="gliderStyle" />
         <button
           class="ph-me-hit"
           :style="{ width: `${spriteSize.w}px`, height: `${hitH}px`, left: `${-spriteSize.w / 2}px`, top: `${-spriteSize.h}px` }"
@@ -2403,27 +2465,28 @@ function labelStyle(room: RoomId, it: RenderItem) {
           <img :src="pets.home.value.stock.pad > 0 ? padImages.ready : padImages.empty" alt="" draggable="false" />
         </button>
         <!-- 籠子（倉鼠、天竺鼠、蜜袋鼯、蛇）：疊在客廳角落，最下面那個最後畫（蓋住上面那個的底）。點了打開照顧牠的面板 -->
-        <button
+        <HouseCage
           v-for="c in [...cages].reverse()"
           :key="c.cat.id"
-          class="ph-cage"
-          :class="{ 'is-run': c.run, 'is-hop': c.hop, 'is-offscreen': !cageOnScreen(c.x) }"
-          :style="c.style"
-          :aria-label="`${c.cat.name}的籠子，${c.label}，${c.beep ? '在討菜，點了餵一份蔬菜' : '點了照顧牠'}`"
-          @click.stop="onCageTap(c)"
-        >
-          <img :src="c.back" class="ph-cage-layer" alt="" draggable="false" />
-          <span v-if="c.wheel" class="ph-cage-wheel" :style="cageWheelStyle">
-            <img :src="cageImages['wheel-a']" class="ph-flip-a" alt="" draggable="false" />
-            <img :src="cageImages['wheel-b']" class="ph-flip-b" alt="" draggable="false" />
-          </span>
-          <span v-if="c.frames.length" class="ph-cage-ham" :style="c.spriteStyle">
-            <img v-for="(src, i) in c.frames" :key="i" :src="src" :class="c.frames.length > 1 ? (i ? 'ph-flip-b' : 'ph-flip-a') : ''" alt="" draggable="false" />
-          </span>
-          <img :src="c.front" class="ph-cage-layer" alt="" draggable="false" />
-          <img v-if="c.sick && !c.away" class="ph-cage-icon" :src="iconImages.sick" :style="{ ...c.topStyle, width: `${u(5)}px`, height: `${u(8)}px` }" alt="" draggable="false" />
-          <span v-if="c.beep" class="ph-cage-beep" :style="c.topStyle" aria-hidden="true">嗶嗶！</span>
-        </button>
+          :name="c.cat.name"
+          :label="c.beep ? '在討菜，點了餵一份蔬菜' : c.label"
+          :back="c.back"
+          :front="c.front"
+          :actor="c.actor"
+          :palette="c.palette"
+          :clock="petClock"
+          :visible="cageOnScreen(c.x)"
+          :voice="c.beep ? '嗶嗶！' : cageVoice?.id === c.cat.id ? cageVoice.text : ''"
+          :sick="c.sick ? iconImages.sick : ''"
+          :fx="cageFx?.id === c.cat.id ? cageFx : null"
+          :top="c.top"
+          :menu="petMenu?.id === c.cat.id ? cageMenu(c.species) : null"
+          :screen="petMenu?.id === c.cat.id ? { x: u(c.x + CAGE_W / 2) + stripOffset - scrollX, w: stageW } : null"
+          :style="{ ...c.style, zIndex: petMenu?.id === c.cat.id ? 6 : 2 }"
+          @pointerdown="menuWas = petMenu?.id ?? ''"
+          @tap="onCageTap(c)"
+          @menu="onCageMenu(c, $event)"
+        />
         <!-- 貓砂盆：點了鏟一鏟；有貓在等著上廁所時是帶牠過去 -->
         <button
           v-if="hasLitterUser"
@@ -2475,7 +2538,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
             :editing="editMode"
             :bowl="petBowl(k)"
             :icons="iconImages"
-            :menu="petMenu?.id === k.catId.value ? petMenu!.mode : null"
+            :menu="petMenu?.id === k.catId.value && petMenu!.mode !== 'cage' ? petMenu!.mode : null"
             :screen="petMenu?.id === k.catId.value ? { x: u(stripX(k.me)) + stripOffset - scrollX, w: stageW } : null"
             :to-house="toHouse"
             @press="onPetPress(k)"
@@ -2928,99 +2991,9 @@ function labelStyle(room: RoomId, it: RenderItem) {
   transform: translate(-50%, -50%);
 }
 
-/* 倉鼠籠：後面（木屑）、滾輪、倉鼠、前面（鐵絲、底盤）疊起來 */
-.ph-cage {
-  position: absolute;
-  max-width: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  z-index: 2;
-}
-
-.ph-cage img,
-.ph-cage-wheel,
-.ph-cage-ham {
-  position: absolute;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  pointer-events: none;
-  -webkit-user-drag: none;
-}
-
-.ph-cage-layer {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.ph-cage-wheel img,
-.ph-cage-ham img {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.ph-cage.is-hop .ph-cage-ham {
-  animation: ph-cat-hop 520ms steps(2, jump-none) infinite;
-}
-
-.ph-cage-beep {
-  position: absolute;
-  left: 2px;
-  top: -14px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #fffbf5;
-  color: #3b2a26;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(30, 20, 18, 0.2);
-  pointer-events: none;
-}
-
-/* 蜜袋鼯在他身上：口袋那個只露出上半身 */
-.ph-me-pet {
-  position: absolute;
-  overflow: hidden;
-  pointer-events: none;
+/* 蜜袋鼯在他身上 */
+.ph-me-rider {
   z-index: 1;
-}
-
-.ph-me-pet img {
-  display: block;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-}
-
-.ph-cage-icon {
-  right: 0;
-  top: -6px;
-}
-
-/* 跑滾輪：兩張圖輪流（只動 opacity，不重畫）。沒在跑的時候只顯示第一張 */
-.ph-cage .ph-flip-b {
-  opacity: 0;
-}
-
-.ph-cage.is-run .ph-flip-a {
-  animation: ph-flip-a 300ms steps(1, end) infinite;
-}
-
-.ph-cage.is-run .ph-flip-b {
-  animation: ph-flip-b 300ms steps(1, end) infinite;
-}
-
-@keyframes ph-flip-a {
-  0% { opacity: 1; }
-  50% { opacity: 0; }
-}
-
-@keyframes ph-flip-b {
-  0% { opacity: 0; }
-  50% { opacity: 1; }
 }
 
 .ph-litter.is-wanted img {
@@ -3500,11 +3473,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   100% { opacity: 0; transform: translateY(-34px) scale(1); }
 }
 
-@keyframes ph-cat-hop {
-  0%, 100% { translate: 0 0; }
-  50% { translate: 0 -5px; }
-}
-
 @keyframes ph-bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
@@ -3533,9 +3501,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
 }
 
 /* 他不在畫面上（在別間）：跳、Z、蒸氣都先停，滑過去看到了再動 */
-.ph-cage.is-offscreen .ph-flip-a,
-.ph-cage.is-offscreen.is-hop .ph-cage-ham,
-.ph-cage.is-offscreen .ph-flip-b,
 .is-offscreen.ph-gift,
 .is-offscreen.ph-steam i,
 .is-offscreen .ph-bath-bubble,
@@ -3552,9 +3517,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   .ph-bath-bubble,
   .ph-bath-water,
   .ph-gift,
-  .ph-cage .ph-flip-a,
-  .ph-cage.is-hop .ph-cage-ham,
-  .ph-cage .ph-flip-b,
   .ph-me-menu {
     animation: none;
   }

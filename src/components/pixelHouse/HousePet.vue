@@ -13,9 +13,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { SPECIES_COLORS } from "./houseCat";
 import { inkTable } from "./petAnim";
 import type { Actor, PetClock } from "./petAnim/clock";
+import { code, put, type Grid } from "./petAnim/raster";
 import { draw, PAD } from "./petAnim/rig";
 import { walkerArt } from "./petArt";
-import { pixelSvg } from "./pixelArt";
+import PetMenu from "./PetMenu.vue";
 import { tricksOf, type TrickDef } from "./petMood";
 import { isSwipe, regionAt } from "./petTouch";
 import { stripX } from "./useHouseResident";
@@ -63,12 +64,14 @@ const art = computed(() => walkerArt(pet.value.species, pet.value.color));
 // ===== 畫 =====
 
 const canvas = ref<HTMLCanvasElement | null>(null);
+const INK = code("o");
+const SNORE = code("z");
 let ctx: CanvasRenderingContext2D | null = null;
 let image: ImageData | null = null;
 let ink: Uint32Array | null = null;
 let px: Uint32Array | null = null;
 let shown: Uint8Array | null = null;
-const lut = computed(() => inkTable(SPECIES_COLORS[pet.value.species][pet.value.color]?.palette ?? {}));
+const lut = computed(() => inkTable({ ...SPECIES_COLORS[pet.value.species][pet.value.color]?.palette, z: "#FFFDF5" }));
 
 const actor: Actor = {
   visible: () => props.visible && !!props.k.anim.value,
@@ -78,6 +81,8 @@ const actor: Actor = {
     if (!an || !el) return 250;
     const { pose, next } = an.step(now);
     const g = draw(an.rig, pose);
+    const snore = art.value.zzz && props.k.asleep.value;
+    if (snore) drawZzz(g, an.still ? 0 : now);
     if (el.width !== g.w || el.height !== g.h || !ctx || !image) {
       el.width = g.w;
       el.height = g.h;
@@ -88,16 +93,39 @@ const actor: Actor = {
       shown = null;
     }
     // 跟上一格一模一樣就不用重畫（呼吸、站著的時候大部分都是）
-    if (ink === lut.value && shown && same(shown, g.d)) return next;
+    const wait = snore && !an.still ? Math.min(next, 240) : next;
+    if (ink === lut.value && shown && same(shown, g.d)) return wait;
     ink = lut.value;
     const d = g.d;
     for (let i = 0; i < d.length; i++) px![i] = ink[d[i]];
     ctx.putImageData(image, 0, 0);
     if (!shown) shown = new Uint8Array(d.length);
     shown.set(d);
-    return next;
+    return wait;
   },
 };
+/** 睡著了頭上的 zZ：一個個從頭邊冒出來，往斜上方飄、變大、不見（不跟著左右翻，Z 才不會反過來） */
+const Z_SMALL = ["oooo", "..o.", ".o..", "oooo"];
+const Z_BIG = ["ooooo", "...o.", "..o..", ".o...", "ooooo"];
+const Z_MS = 3400;
+function drawZzz(g: Grid, now: number) {
+  const { art: a, zzz: z } = art.value;
+  if (!z) return;
+  const left = props.k.facing.value < 0;
+  const x0 = PAD.l + (left ? a.sleep[0].length - z.spot.x - 4 : z.spot.x);
+  const y0 = PAD.t + z.spot.y + z.spot.h - 4;
+  for (const at of [0.3, 0.8]) {
+    const k = (now / Z_MS + at) % 1;
+    if (k > 0.88) continue;
+    const rows = k < 0.35 ? Z_SMALL : Z_BIG;
+    const x = Math.round(x0 + (left ? -1 : 1) * (k * 7 + Math.sin(k * 9)));
+    const y = Math.round(y0 - k * 13);
+    // 白字加深色外框：後面是什麼顏色都看得清楚
+    const dots = rows.flatMap((row, j) => [...row].flatMap((ch, i) => (ch === "o" ? [[x + i, y + j]] : [])));
+    for (const [zx, py] of dots) for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) put(g, zx + dx, py + dy, INK);
+    for (const [zx, py] of dots) put(g, zx, py, SNORE);
+  }
+}
 function same(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
@@ -140,20 +168,6 @@ const box = computed(() => ({ width: `${u(art.value.w)}px`, height: `${u(art.val
 const top = computed(() => -u(art.value.h));
 /** 趴著睡、在家具上面時不畫影子 */
 const shadow = computed(() => props.k.mode.value === "held" || (props.k.me.y > 150 && !props.k.asleep.value));
-
-/** 睡著了頭上的 zZ：不跟著左右翻（Z 才不會反過來），顏色跟牠的外框一樣；靜態的圖 */
-const zzz = computed(() => {
-  const { art: a, w, h, zzz: z } = art.value;
-  if (!z || !props.k.asleep.value) return null;
-  const o = SPECIES_COLORS[pet.value.species][pet.value.color]?.palette.o ?? "#281D1D";
-  const gridW = a.sleep[0].length;
-  const cell = w / gridW;
-  const x = props.k.facing.value < 0 ? gridW - z.spot.x - z.spot.w : z.spot.x;
-  return {
-    src: pixelSvg(z.rows, { o }),
-    style: { left: `${u(-w / 2 + x * cell)}px`, top: `${u(-h + z.spot.y * cell)}px`, width: `${u(z.spot.w * cell)}px`, height: `${u(z.spot.h * cell)}px` },
-  };
-});
 
 // ===== 手指 =====
 
@@ -331,13 +345,22 @@ function click() {
 // ===== 小選單 =====
 
 const tricks = computed(() => tricksOf(props.k.kind.value));
-const menuEl = ref<HTMLElement | null>(null);
-/** 選單靠近畫面邊邊時往裡面挪，不會被切掉 */
-const menuLeft = computed(() => {
-  if (!props.screen) return 0;
-  const half = Math.min((menuEl.value?.offsetWidth ?? 230) / 2 + 8, props.screen.w / 2);
-  return Math.min(Math.max(props.screen.x, half), props.screen.w - half) - props.screen.x;
-});
+const menuItems = computed(() =>
+  props.menu === "trick"
+    ? tricks.value.map((t) => ({ id: t.id as string, label: t.name, note: pet.value.affinity < t.affinity ? `親密 ${t.affinity}` : undefined }))
+    : [
+        { id: "care", label: "照顧" },
+        { id: "play", label: "玩" },
+        { id: "come", label: "過來" },
+        { id: "trick", label: "把戲" },
+      ],
+);
+function pickMenu(id: string) {
+  if (props.menu === "trick") {
+    const t = tricks.value.find((x) => x.id === id);
+    if (t) emit("trick", t);
+  } else emit("menu", id as "care" | "play" | "come" | "trick");
+}
 /** 選單放頭上；牠太靠近上面（窗台）就放腳下 */
 const menuTop = computed(() => (u(props.k.me.y - art.value.h) < 96 ? 10 : top.value - 50));
 const label = computed(() => {
@@ -360,7 +383,6 @@ const label = computed(() => {
         alt=""
         draggable="false"
       />
-      <img v-if="zzz" class="hp-px" :src="zzz.src" :style="zzz.style" alt="" draggable="false" />
       <button class="hp-hit" :style="box" :aria-label="label" @pointerdown="down" @click.stop="click" @contextmenu.prevent></button>
       <!-- 頭上：想上廁所（驚嘆號）、生病（溫度計）。靜態的圖，不動 -->
       <img
@@ -377,19 +399,7 @@ const label = computed(() => {
       </div>
       <span v-if="k.voice.value" :key="`v-${k.fxKey.value}`" class="hp-voice" :class="{ 'is-left': k.facing.value < 0 }" :style="{ top: `${top - 8}px`, '--x': `${u(art.w * 0.3)}px` }" aria-hidden="true">{{ k.voice.value }}</span>
     </div>
-    <div v-if="menu" ref="menuEl" class="hp-menu" :style="{ top: `${menuTop}px`, left: `${menuLeft}px` }" @pointerdown.stop>
-      <template v-if="menu === 'main'">
-        <button @click.stop="emit('menu', 'care')">照顧</button>
-        <button @click.stop="emit('menu', 'play')">玩</button>
-        <button @click.stop="emit('menu', 'come')">過來</button>
-        <button @click.stop="emit('menu', 'trick')">把戲</button>
-      </template>
-      <template v-else>
-        <button v-for="t in tricks" :key="t.id" :class="{ 'is-locked': pet.affinity < t.affinity }" @click.stop="emit('trick', t)">
-          {{ t.name }}<small v-if="pet.affinity < t.affinity">親密 {{ t.affinity }}</small>
-        </button>
-      </template>
-    </div>
+    <PetMenu v-if="menu && screen" :key="menu" :items="menuItems" :screen="screen" :top="menuTop" @pick="pickMenu" />
   </div>
 </template>
 
@@ -518,48 +528,6 @@ const label = computed(() => {
   left: calc(var(--x) * -1);
 }
 
-.hp-menu {
-  position: absolute;
-  display: flex;
-  gap: 6px;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  animation: hp-pop 140ms ease-out;
-}
-
-.hp-menu button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  min-height: 40px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(255, 251, 245, 0.97);
-  color: var(--ui-ink, #3b2a26);
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-  box-shadow: var(--ui-shadow, 0 2px 8px rgba(30, 20, 18, 0.24));
-  cursor: pointer;
-}
-
-.hp-menu button:active {
-  background: #fff1c9;
-}
-
-.hp-menu .is-locked {
-  color: rgba(59, 42, 38, 0.5);
-}
-
-.hp-menu small {
-  font-size: 10px;
-  font-weight: 500;
-}
-
 @keyframes hp-float {
   0% { opacity: 0; transform: translateY(6px) scale(0.6); }
   25% { opacity: 1; transform: translateY(0) scale(1); }
@@ -571,13 +539,7 @@ const label = computed(() => {
   to { opacity: 1; transform: translate(-50%, -100%) scale(1); }
 }
 
-@keyframes hp-pop {
-  from { opacity: 0; transform: translateX(-50%) scale(0.8); }
-  to { opacity: 1; transform: translateX(-50%) scale(1); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .hp-menu,
   .hp-voice {
     animation: none;
   }
