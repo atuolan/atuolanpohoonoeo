@@ -37,6 +37,11 @@ export function useHouseChores(deps: {
   free: Ref<boolean>;
   pronoun: Ref<string>;
   notify: (text: string) => void;
+  /** 寵物的便便（他看到也會清）：現在有哪些、清掉一處 */
+  messes?: () => Record<string, unknown>;
+  cleanMess?: (id: string, by: "user" | "resident") => void;
+  /** 他清完一處的那一刻（還沒拿掉）：畫面冒亮晶晶 */
+  swept?: (id: string) => void;
   /** 住在小屋的他（記事記「他做的事」用） */
   charId?: Ref<string | null>;
 }) {
@@ -96,30 +101,45 @@ export function useHouseChores(deps: {
 
   // ===== 他自己打掃 =====
 
-  /** 他走到了、正在清的那一處（走到一半被叫去睡覺就不算） */
-  let doing: string | null = null;
+  /** 他走到了、正在清的那一處（走到一半被叫去睡覺就不算）。畫面照這個拿出掃把、讓髒污慢慢變淡 */
+  const doing = ref<string | null>(null);
+  const messes = () => deps.messes?.() ?? {};
 
   /** 他挑下一件事之前問：要不要去打掃 */
   function pickExtra(current: string, room: RoomId): string | null {
     // 剛掃完一處（這時候還沒記下時間）：不接著掃下一處
-    if (!deps.free.value || doing) return null;
+    if (!deps.free.value || doing.value) return null;
     const now = Date.now();
     // 手機時間被往回調（上次掃的時間在未來）：當作隔夠久了，不然會很久都不掃；錢那邊另外有擋
     const sinceLastMs = choreAt > now ? Infinity : now - choreAt;
-    return pickChore(dirt.value, { night: deps.scene.value === "night", openMs: now - openedAt, sinceLastMs, room, current });
+    return pickChore({ ...dirt.value, ...Object.fromEntries(Object.keys(messes()).map((id) => [id, 0])) }, { night: deps.scene.value === "night", openMs: now - openedAt, sinceLastMs, room, current });
   }
 
-  watch(deps.walking, (now, was) => {
-    if (now || !was) return;
-    const id = choreDirtId(deps.act.value);
-    doing = id && id in dirt.value ? id : null;
-  });
-  watch(deps.act, (_next, prev) => {
-    const id = prev ? choreDirtId(prev) : null;
-    if (id && id === doing) void clean(id, "resident");
-    doing = null;
-    // 他每換一件事順便看一下有沒有新的髒污（小屋開很久的時候）
-    refresh();
+  /** 他清掉寵物的便便：沒有錢，但一樣要隔一段時間才會再打掃 */
+  function cleanPetMess(id: string) {
+    if (!(id in messes())) return;
+    const now = new Date();
+    choreAt = now.getTime();
+    saveHouseLifeState({ ...loadHouseLifeState(now), choreAt });
+    deps.cleanMess?.(id, "resident");
+  }
+
+  // 兩個一起看：本來就站在那裡的話，走路的狀態不會變，但一樣要開始清
+  watch([deps.act, deps.walking], ([act, walking], [prev]) => {
+    if (act !== prev) {
+      const id = choreDirtId(prev);
+      if (id && id === doing.value) {
+        deps.swept?.(id);
+        if (id in dirt.value) void clean(id, "resident");
+        else cleanPetMess(id);
+      }
+      doing.value = null;
+      // 他每換一件事順便看一下有沒有新的髒污（小屋開很久的時候）
+      refresh();
+    }
+    if (walking || !deps.free.value) return;
+    const id = choreDirtId(act);
+    doing.value = id && (id in dirt.value || id in messes()) ? id : null;
   });
 
   // ===== 信箱每天一封信 =====
@@ -171,5 +191,5 @@ export function useHouseChores(deps: {
     }
   }
 
-  return { dirt, mailReady, open, clean, takeMail, settleWork, pickExtra, extraAct: choreAct };
+  return { dirt, doing, mailReady, open, clean, takeMail, settleWork, pickExtra, extraAct: choreAct };
 }

@@ -6,12 +6,12 @@ import {
   choreKey,
   claimMail,
   cleanCoins,
+  cleanToolOf,
   CHORE_GAP_MS,
   CHORE_WAIT_MS,
   CLEAN_COINS,
   deedsToClaim,
   DIRT,
-  DIRT_ART,
   DIRT_FIRST,
   DIRT_INTERVAL_MS,
   mailWaiting,
@@ -33,15 +33,13 @@ const seq = (...ns: number[]) => {
 };
 
 describe("髒污", () => {
-  it("每間最多三處、id 不重複、都在房間裡、圖的每一列一樣寬", () => {
+  it("每間最多三處、id 不重複、都在房間裡", () => {
     expect(new Set(DIRT.map((d) => d.id)).size).toBe(DIRT.length);
     for (const room of STRIP_ROOMS) expect(DIRT.filter((d) => d.room === room).length).toBeLessThanOrEqual(3);
     for (const d of DIRT) {
-      const art = DIRT_ART[d.kind];
-      expect(new Set(art.rows.map((r) => r.length)).size, d.kind).toBe(1);
       expect(d.x).toBeGreaterThanOrEqual(0);
-      expect(d.x + art.rows[0].length).toBeLessThanOrEqual(ROOM_W);
-      expect(d.y + art.rows.length).toBeLessThanOrEqual(ROOM_H);
+      expect(d.x + d.w).toBeLessThanOrEqual(ROOM_W);
+      expect(d.y + d.h).toBeLessThanOrEqual(ROOM_H);
     }
   });
 
@@ -97,7 +95,7 @@ describe("他自己打掃", () => {
 
   it("打掃的動作：站在髒污旁邊、有字", () => {
     const act = choreAct(choreKey("k-dishes"))!;
-    expect(act).toMatchObject({ room: "kitchen", anchor: "faucet", label: "洗碗中" });
+    expect(act).toMatchObject({ room: "kitchen", anchor: "counter", label: "洗碗中" });
     expect(choreDirtId(choreKey("k-dishes"))).toBe("k-dishes");
     expect(choreDirtId("tv")).toBeNull();
     expect(choreAct("tv")).toBeUndefined();
@@ -111,12 +109,26 @@ describe("他自己打掃", () => {
     expect(pickChore(dirt, base, () => 0.9)).toBeNull();
   });
 
-  it("掃完一處要隔四小時才會再掃", () => {
-    expect(CHORE_GAP_MS).toBe(4 * 60 * 60 * 1000);
+  it("掃完一處要隔一小時才會再掃：比髒污長出來快，家裡不會一直髒下去", () => {
+    expect(CHORE_GAP_MS).toBe(60 * 60 * 1000);
+    expect(CHORE_GAP_MS).toBeLessThan(DIRT_INTERVAL_MS);
     expect(pickChore(dirt, { ...base, sinceLastMs: CHORE_GAP_MS - 1 }, () => 0)).toBeNull();
     expect(pickChore(dirt, { ...base, sinceLastMs: CHORE_GAP_MS }, () => 0)).not.toBeNull();
     // 還沒掃過（或時間被往回調）：可以掃
     expect(pickChore(dirt, { ...base, sinceLastMs: Infinity }, () => 0)).not.toBeNull();
+  });
+
+  it("寵物的便便他也會去清；認不得的不管", () => {
+    expect(pickChore({ "mess-bath": 0 }, base, () => 0)).toBe(choreKey("mess-bath"));
+    expect(choreAct(choreKey("mess-bath"))).toMatchObject({ room: "bath", label: "清便便" });
+    expect(cleanToolOf("mess-bath")).toBe("cloth");
+    expect(pickChore({ 不存在: 0 }, base, () => 0)).toBeNull();
+  });
+
+  it("每種髒污用對的工具；衣服和紙團用手撿", () => {
+    expect(["l-dust-a", "k-spill", "k-dishes", "b-paper", "t-laundry", "不存在"].map((id) => cleanToolOf(id))).toEqual(["broom", "cloth", "sponge", null, null, null]);
+    // 他站著擦水：拿拖把
+    expect(["l-dust-a", "k-spill", "mess-bath"].map((id) => cleanToolOf(id, "resident"))).toEqual(["broom", "mop", "mop"]);
   });
 
   it("同一間的優先；不會連續掃同一處", () => {

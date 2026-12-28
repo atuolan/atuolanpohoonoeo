@@ -4,22 +4,46 @@
  *
  * 省電：髒污不用計時器長出來，只記「上次算到什麼時候」，打開小屋時用時間差補上。
  */
-import type { ActDef, Pose, RoomId } from "./houseData";
+import { ROOM_H, ROOM_W, type ActDef, type Pose, type RoomId } from "./houseData";
 import { dayKey } from "./houseLife";
+import { followAnchor } from "./houseLogic";
+import { MESS_BY_ID } from "./petHome";
 
 // ===== 髒污 =====
 
 export type DirtKind = "dishes" | "dust" | "crumbs" | "clothes" | "paper" | "puddle" | "laundry";
 
+/** 打掃用什麼（圖在 public/pixel-house/mess/tool-*.png）；null = 用手撿起來。擦水：你用抹布，他站著所以用拖把 */
+export type CleanTool = "broom" | "cloth" | "sponge" | "mop";
+export const DIRT_TOOL: Record<DirtKind, CleanTool | null> = {
+  dishes: "sponge",
+  dust: "broom",
+  crumbs: "broom",
+  clothes: null,
+  paper: null,
+  puddle: "cloth",
+  laundry: null,
+};
+
+/**
+ * 一處髒污，看得出是怎麼弄髒的，所以都跟著旁邊那件家具走（家具搬了，髒的地方也跟著搬）。
+ * 圖在 public/pixel-house/mess/<id>.png（scripts/pixel-house/draw/mess.py 畫的），w、h 要跟圖一樣。
+ */
 export interface DirtDef {
   id: string;
   room: RoomId;
   kind: DirtKind;
-  /** 髒污左上角（房間格子，設計稿的預設擺法下） */
+  /** 左上角（房間格子，設計稿的預設擺法下）和大小 */
   x: number;
   y: number;
-  /** 跟著哪件家具走（碗在水槽、衣服在洗衣籃）；沒有就是地板上固定的位置 */
-  anchor?: string;
+  w: number;
+  h: number;
+  /** 跟著哪件家具走 */
+  anchor: string;
+  /** flat = 平貼在地上；on = 疊在那件家具上面；沒寫 = 站在地上，照底部排前後 */
+  lies?: "flat" | "on";
+  /** 軟軟一堆：底部往上這幾列才算「腳」，寵物可以趴在上面 */
+  soft?: number;
   /** 他去清的時候站哪（腳的位置）和姿勢 */
   stand: [number, number];
   pose: Pose;
@@ -30,21 +54,54 @@ export interface DirtDef {
 
 /** 每間最多三處。id 上線後不要改（存檔記的是 id） */
 export const DIRT: DirtDef[] = [
-  { id: "k-dishes", room: "kitchen", kind: "dishes", x: 23, y: 120, anchor: "faucet", stand: [27, 158], pose: "back", doing: "洗碗中", done: "碗洗好了" },
-  { id: "k-crumbs", room: "kitchen", kind: "crumbs", x: 54, y: 188, stand: [74, 192], pose: "stand", doing: "掃地中", done: "廚房掃好了" },
-  { id: "k-spill", room: "kitchen", kind: "puddle", x: 92, y: 168, stand: [82, 174], pose: "stand", doing: "擦地板", done: "地板擦乾了" },
-  { id: "l-dust-a", room: "living", kind: "dust", x: 18, y: 180, stand: [38, 186], pose: "stand", doing: "掃地中", done: "客廳掃好了" },
-  { id: "l-dust-b", room: "living", kind: "dust", x: 84, y: 194, stand: [70, 200], pose: "stand", doing: "掃地中", done: "灰塵掃掉了" },
-  { id: "l-socks", room: "living", kind: "clothes", x: 46, y: 174, stand: [66, 180], pose: "stand", doing: "收衣服", done: "衣服收好了" },
-  { id: "b-clothes", room: "bedroom", kind: "clothes", x: 18, y: 166, stand: [38, 172], pose: "stand", doing: "收衣服", done: "衣服收好了" },
-  { id: "b-paper", room: "bedroom", kind: "paper", x: 82, y: 168, stand: [96, 174], pose: "stand", doing: "撿紙團", done: "紙團丟掉了" },
-  { id: "b-dust", room: "bedroom", kind: "dust", x: 78, y: 196, stand: [96, 202], pose: "stand", doing: "掃地中", done: "臥室掃好了" },
-  { id: "t-puddle", room: "bath", kind: "puddle", x: 38, y: 176, stand: [60, 182], pose: "stand", doing: "擦地板", done: "水擦乾了" },
-  { id: "t-laundry", room: "bath", kind: "laundry", x: 101, y: 213, anchor: "laundry-basket", stand: [88, 248], pose: "stand", doing: "洗衣服", done: "衣服洗好了" },
-  { id: "t-foam", room: "bath", kind: "puddle", x: 78, y: 198, stand: [100, 204], pose: "stand", doing: "擦地板", done: "浴室擦好了" },
+  // 水槽裡疊著的碗盤
+  { id: "k-dishes", room: "kitchen", kind: "dishes", x: 19, y: 115, w: 18, h: 16, anchor: "counter", lies: "on", stand: [27, 158], pose: "back", doing: "洗碗中", done: "碗洗好了" },
+  // 餐桌底下咬一口的餅乾
+  { id: "k-crumbs", room: "kitchen", kind: "crumbs", x: 48, y: 240, w: 23, h: 9, anchor: "table", lies: "flat", stand: [84, 254], pose: "stand", doing: "掃地中", done: "廚房掃好了" },
+  // 冰箱前面打翻的牛奶
+  { id: "k-spill", room: "kitchen", kind: "puddle", x: 86, y: 160, w: 29, h: 12, anchor: "fridge", lies: "flat", stand: [74, 168], pose: "stand", doing: "拖地中", done: "地板擦乾了" },
+  // 沙發後面探頭的灰塵球
+  { id: "l-dust-a", room: "living", kind: "dust", x: 40, y: 206, w: 22, h: 10, anchor: "sofa", stand: [74, 209], pose: "stand", doing: "掃地中", done: "客廳掃好了" },
+  // 電視櫃底下滾出來的灰塵球
+  { id: "l-dust-b", room: "living", kind: "dust", x: 74, y: 156, w: 20, h: 11, anchor: "tv-cabinet", stand: [62, 166], pose: "stand", doing: "掃地中", done: "灰塵掃掉了" },
+  // 披在沙發扶手上的上衣
+  { id: "l-socks", room: "living", kind: "clothes", x: 71, y: 219, w: 16, h: 19, anchor: "sofa", lies: "on", stand: [94, 251], pose: "stand", doing: "收衣服", done: "衣服收好了" },
+  // 脫了就丟在床邊的一堆衣服
+  { id: "b-clothes", room: "bedroom", kind: "clothes", x: 69, y: 186, w: 34, h: 18, anchor: "bed", soft: 9, stand: [112, 201], pose: "stand", doing: "收衣服", done: "衣服收好了" },
+  // 書桌旁邊寫壞的紙團
+  { id: "b-paper", room: "bedroom", kind: "paper", x: 74, y: 159, w: 27, h: 13, anchor: "desk", stand: [64, 171], pose: "stand", doing: "撿紙團", done: "紙團丟掉了" },
+  // 書櫃腳邊排成一排的灰塵球
+  { id: "b-dust", room: "bedroom", kind: "dust", x: 8, y: 156, w: 25, h: 11, anchor: "bookshelf", stand: [44, 166], pose: "stand", doing: "掃地中", done: "臥室掃好了" },
+  // 洗完澡一路走到浴墊的濕腳印
+  { id: "t-puddle", room: "bath", kind: "puddle", x: 24, y: 160, w: 24, h: 53, anchor: "bathtub", lies: "flat", stand: [58, 178], pose: "stand", doing: "拖地中", done: "水擦乾了" },
+  // 滿出洗衣籃的衣服
+  { id: "t-laundry", room: "bath", kind: "laundry", x: 95, y: 214, w: 26, h: 17, anchor: "laundry-basket", lies: "on", stand: [86, 248], pose: "stand", doing: "洗衣服", done: "衣服洗好了" },
+  // 洗手台前面倒掉的沐浴乳
+  { id: "t-foam", room: "bath", kind: "puddle", x: 68, y: 161, w: 32, h: 13, anchor: "sink", lies: "flat", stand: [112, 171], pose: "stand", doing: "拖地中", done: "浴室擦好了" },
 ];
 
 export const DIRT_BY_ID: Record<string, DirtDef> = Object.fromEntries(DIRT.map((d) => [d.id, d]));
+
+type At = { x: number; y: number };
+const between = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
+
+/** 這處髒污現在在哪：跟著家具走，但不會跑到房間外面。家具靠到右邊、旁邊放不下了就換到它左邊 */
+export function dirtAt(d: DirtDef, current: Record<string, At>, defaults: Record<string, At>): At {
+  const p = followAnchor([d.x, d.y], d.anchor, current, defaults);
+  const host = current[d.anchor];
+  const over = p.x + d.w - ROOM_W;
+  const left = host ? host.x - d.w - 2 : -1;
+  const x = d.lies !== "on" && over > d.w / 3 && left >= 0 ? left : p.x;
+  return { x: between(x, 0, ROOM_W - d.w), y: between(p.y, 0, ROOM_H - d.h) };
+}
+
+/** 他站哪裡清：跟著髒污走；那一側出了房間就站另一側 */
+export function dirtStand(d: DirtDef, at: At): At {
+  const x = at.x + d.stand[0] - d.x;
+  const y = Math.max(158, at.y + d.stand[1] - d.y);
+  if (x >= 8 && x <= ROOM_W - 8) return { x, y };
+  return { x: between(x < 8 ? at.x + d.w + 9 : at.x - 9, 8, ROOM_W - 8), y };
+}
 
 /** 你點髒污時提示列寫的話（種類 → 動作） */
 export const DIRT_USER_DONE: Record<DirtKind, string> = {
@@ -111,11 +168,11 @@ export function cleanCoins(by: "user" | "resident", rand: () => number = Math.ra
 
 const CHORE_PREFIX = "clean:";
 /** 他挑下一件事時，有髒污的話多少機會去打掃 */
-export const CHORE_CHANCE = 0.2;
+export const CHORE_CHANCE = 0.35;
 /** 小屋打開（或回到前景）多久之後他才會開始打掃：留時間給你自己點 */
 export const CHORE_WAIT_MS = 45_000;
-/** 他掃完一處之後，隔多久才會再掃下一處 */
-export const CHORE_GAP_MS = 4 * 60 * 60 * 1000;
+/** 他掃完一處之後，隔多久才會再掃下一處（髒污四小時多一處，他跟得上，但留得住給你點的） */
+export const CHORE_GAP_MS = 60 * 60 * 1000;
 
 export function choreKey(dirtId: string): string {
   return CHORE_PREFIX + dirtId;
@@ -126,9 +183,21 @@ export function choreDirtId(actKey: string): string | null {
   return actKey.startsWith(CHORE_PREFIX) ? actKey.slice(CHORE_PREFIX.length) : null;
 }
 
+const roomOfDirt = (id: string): RoomId | undefined => (DIRT_BY_ID[id] ?? MESS_BY_ID[id])?.room;
+
+/** 清這一處用什麼工具（寵物的便便也算） */
+export function cleanToolOf(id: string, by: "user" | "resident" = "user"): CleanTool | null {
+  const d = DIRT_BY_ID[id];
+  const tool = d ? DIRT_TOOL[d.kind] : MESS_BY_ID[id] ? "cloth" : null;
+  return by === "resident" && tool === "cloth" ? "mop" : tool;
+}
+
 /** 打掃的動作：站哪、什麼姿勢、顯示什麼字（跟 houseData 的 ACTS 同一種格式） */
 export function choreAct(actKey: string): ActDef | undefined {
   const id = choreDirtId(actKey);
+  // 寵物的便便、尿尿：他站在旁邊擦
+  const m = id ? MESS_BY_ID[id] : undefined;
+  if (m) return { room: m.room, x: m.stand[0], y: m.stand[1], pose: "stand", label: "清便便" };
   const d = id ? DIRT_BY_ID[id] : undefined;
   if (!d) return undefined;
   return { room: d.room, x: d.stand[0], y: d.stand[1], anchor: d.anchor, pose: d.pose, label: d.doing };
@@ -137,6 +206,7 @@ export function choreAct(actKey: string): ActDef | undefined {
 /**
  * 他要不要去打掃、掃哪一處。回傳動作的 key，不掃回傳 null。
  * 晚上不掃；剛打開小屋不掃；上次掃完還沒隔夠久不掃；有機率；同一間的優先（比較像順手收一下）。
+ * dirt 也可以放寵物的便便（id 是 MESS_SPOTS 的）。
  */
 export function pickChore(
   dirt: DirtMap,
@@ -144,9 +214,9 @@ export function pickChore(
   rand: () => number = Math.random,
 ): string | null {
   if (opts.night || opts.openMs < CHORE_WAIT_MS || opts.sinceLastMs < CHORE_GAP_MS) return null;
-  const ids = Object.keys(dirt).filter((id) => DIRT_BY_ID[id] && choreKey(id) !== opts.current);
+  const ids = Object.keys(dirt).filter((id) => roomOfDirt(id) && choreKey(id) !== opts.current);
   if (!ids.length || rand() >= CHORE_CHANCE) return null;
-  const same = ids.filter((id) => DIRT_BY_ID[id].room === opts.room);
+  const same = ids.filter((id) => roomOfDirt(id) === opts.room);
   const pool = same.length && rand() < 0.6 ? same : ids;
   return choreKey(pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))]);
 }
@@ -239,102 +309,3 @@ export function parseDeeds(raw: unknown): Record<string, string> {
   }
   return out;
 }
-
-// ===== 圖（用程式畫，不用另外載圖檔） =====
-
-const INK = "#3B2A26";
-
-export const DIRT_ART: Record<DirtKind, { rows: string[]; palette: Record<string, string> }> = {
-  // 一疊盤子和一個杯子
-  dishes: {
-    rows: [
-      "...ooooooo...",
-      "..owwwwwwwo..",
-      ".oooooooooo..",
-      ".owwwwwwwwooo",
-      "oooooooooooco",
-      "owwwwwwwwwoco",
-      "oooooooooooo.",
-      ".owwwwwwwwo..",
-      "..oooooooo...",
-    ],
-    palette: { o: INK, w: "#FBF7EE", c: "#9CC7E6" },
-  },
-  // 灰塵球
-  dust: {
-    rows: [
-      "....ooo......",
-      "..oogggoo.oo.",
-      ".oggggggoogo.",
-      "ogghgggggggo.",
-      "oggggghggggo.",
-      ".ogggggggoo..",
-      "..ooooooo....",
-    ],
-    palette: { o: "#5A4E48", g: "#B9B0A8", h: "#E2DCD6" },
-  },
-  // 碎屑
-  crumbs: {
-    rows: [
-      ".bb....c....",
-      ".bb.b......b",
-      "......bb....",
-      "c..b..bb..c.",
-      "....b.....b.",
-      ".b......c...",
-    ],
-    palette: { b: "#6B4226", c: "#E9C98F" },
-  },
-  // 丟在地上的衣服
-  clothes: {
-    rows: [
-      "...ooooo.....",
-      "..oppppo.ooo.",
-      ".oppppppoppo.",
-      "oppwwpppppppo",
-      "opppppppwwppo",
-      ".oppppppppoo.",
-      "..oooppppo...",
-      ".....oooo....",
-    ],
-    palette: { o: INK, p: "#F4A9B8", w: "#FBF7EE" },
-  },
-  // 紙團
-  paper: {
-    rows: [
-      "..oooo..",
-      ".owwgwo.",
-      "owwgwwwo",
-      "owgwwgwo",
-      "owwwgwwo",
-      ".owgwwo.",
-      "..oooo..",
-    ],
-    palette: { o: INK, w: "#FBF7EE", g: "#CFC5B5" },
-  },
-  // 一灘水
-  puddle: {
-    rows: [
-      "...oooooooo...",
-      ".oobbbbbbbboo.",
-      "obbwwbbbbbbbbo",
-      "obbbbbbbbwbbbo",
-      ".oobbbbbbbboo.",
-      "...oooooooo...",
-    ],
-    palette: { o: "#4F8DB8", b: "#A9D4EE", w: "#F2FAFF" },
-  },
-  // 洗衣籃滿出來的衣服
-  laundry: {
-    rows: [
-      "....ooo..ooo..",
-      "...oyyyooqqqo.",
-      "..oyyyyyoqqqqo",
-      ".oyyyyyyyqqqqo",
-      "oyywyyyyyqqwqo",
-      "oyyyyyyyyqqqqo",
-      "oooooooooooooo",
-    ],
-    palette: { o: INK, y: "#F3D98B", q: "#9ED3A5", w: "#FBF7EE" },
-  },
-};

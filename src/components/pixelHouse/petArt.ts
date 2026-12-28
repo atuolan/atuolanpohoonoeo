@@ -1107,7 +1107,7 @@ export const PAD_ART: Record<"ready" | "empty", { rows: string[]; palette: Recor
 };
 
 /** 狗碗：形狀跟貓碗一樣，藍色 */
-export const DOG_BOWL_PALETTE: Record<string, string> = { o: "#3B2A26", r: "#5A8FD8", k: "#8A5A33" };
+export const DOG_BOWL_PALETTE: Record<string, string> = { o: "#5b3a29", r: "#5A8FD8", k: "#8A5A33" };
 
 // ===== 天竺鼠（13×8）、蛇（14×7）、蜜袋鼯（9×8） =====
 

@@ -13,7 +13,7 @@ import { useCharactersStore } from "@/stores";
 import { useHomeBadgesStore } from "@/stores/homeBadges";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
-import { pixelSvg } from "./pixelArt";
+import { PAW_ROWS, pixelSvg, SHADE_DX, SHADE_DY, shadedSvg, STAR_ROWS } from "./pixelArt";
 import HouseCatSheet from "./HouseCatSheet.vue";
 import HouseCage from "./HouseCage.vue";
 import HousePet, { type PetMenuPick } from "./HousePet.vue";
@@ -29,6 +29,7 @@ import {
   BOWL_SPOT,
   cagedPose,
   catLevels,
+  CLOTHES_ACT,
   catListless,
   FRONT_SPOTS,
   gliderOut,
@@ -61,17 +62,18 @@ import {
   LITTER_ART,
   LITTER_SPOT,
   MAX_WALKERS,
-  MESS_ART,
   MESS_BY_ID,
+  MESS_SIZE,
   PAD_SPOT,
   roams,
   SPECIES_INFO,
   STASH_BY_ID,
-  type MessKind,
 } from "./petHome";
 import { useHouseCat, type HouseCat } from "./useHouseCat";
 import { usePetHome } from "./usePetHome";
-import { DIRT_ART, DIRT_BY_ID, choreAct, type DirtKind } from "./houseChores";
+import { DIRT_BY_ID, choreAct, choreDirtId, cleanToolOf, dirtAt, dirtStand, type CleanTool } from "./houseChores";
+import type { WetInk, WetSpot } from "./houseMess";
+import { useMessFx } from "./useMessFx";
 import { useHouseChores } from "./useHouseChores";
 import { BATH_BALLS, bathProblem, BUBBLE_ROWS, FOAM_DX, FOAM_DY, FOAM_H, FOAM_W, foamPalette, foamRows, type BathBall, type CareNow } from "./houseCare";
 import { useHideSeek } from "./useHideSeek";
@@ -115,9 +117,10 @@ import {
   type ItemZone,
   type RoomId,
 } from "./houseData";
-import { clampGroupMove, clampPlacement, followAnchor, pickDefaultResident, residentStatus, sceneAt, snapRoomIndex, stackItems, stripIndex, type ResidentStatus } from "./houseLogic";
+import { clampGroupMove, clampPlacement, followAnchor, pickDefaultResident, residentStatus, sceneAt, snapRoomIndex, stackItems, stripIndex, type ResidentStatus, type Spot } from "./houseLogic";
+import type { Seg } from "./petMove";
 import { LAYER, zOf } from "./houseDepth";
-import { blocksFor, coveredBy, type Block, type Walker } from "./housePath";
+import { blocksFor, coveredBy, nearestFree, type Block, type Walker } from "./housePath";
 import { HIDDEN, hideSpots, openSpot, type PlacedItem } from "./houseSpots";
 import { lampOn, type LightState } from "./roomLight";
 import { panOf } from "./roomView";
@@ -296,7 +299,15 @@ const standing = computed(() => {
 });
 const blockMaps = computed(() => {
   const of = (who: Walker) => Object.fromEntries(ALL_ROOMS.map((r) => [r, blocksFor(who, standing.value[r])])) as Record<RoomId, Block[]>;
-  return { pet: of("pet"), person: of("person") };
+  const person = of("person");
+  // 他看得到地上的髒東西，會繞過去（寵物不管，直接踩）
+  for (const b of stepAround.value) person[b.room] = [...person[b.room], b.block];
+  return { pet: of("pet"), person };
+});
+/** 他走路會繞開的髒東西：便便、尿、打翻的、衣服堆（洗完澡的腳印是他自己踩的，不繞） */
+const stepAround = computed(() => {
+  const list = [...dirtSpots.value.filter((d) => ["k-spill", "t-foam", "b-clothes"].includes(d.id)), ...messSpots.value];
+  return list.map(({ room, box: b }) => ({ room, block: { x0: b.x - 4, x1: b.x + b.w + 4, y0: b.y, y1: b.y + b.h + 1 } }));
 });
 /** 這間的東西腳底在哪幾列：有人走路踩過時換前後（me = 自己，不算） */
 function depthLines(room: RoomId, me?: object): number[] {
@@ -528,7 +539,15 @@ const life = useHouseResident({
   lines: (room): number[] => depthLines(room, life.me),
   depthOf: (room, id) => roomItems.value[room].find((i) => i.id === id)?.depth,
   // 打掃：髒污那邊決定要不要去、去哪一處（chores 在下面才建好，所以包一層）
-  extraAct: choreAct,
+  // 站的位置照髒污現在在哪算（家具搬過、旁邊擋住了就換最近踩得到的地方）
+  extraAct: (key) => {
+    const act = choreAct(key);
+    const d = DIRT_BY_ID[choreDirtId(key) ?? ""];
+    if (!act || !d || !layouts[d.room]) return act;
+    const want = dirtStand(d, dirtAt(d, currentOf(d.room), defaultsOf(d.room)));
+    const at = act.pose === "back" ? want : nearestFree(d.room, want, blockMaps.value.person[d.room]);
+    return { ...act, x: at.x, y: at.y, anchor: undefined };
+  },
   pickExtra: (current, room) => chores?.pickExtra(current, room) ?? null,
   // 哄他睡了就一直睡（care 也在下面）
   hold: () => care?.hold() ?? null,
@@ -618,6 +637,10 @@ const chores = useHouseChores({
   pronoun,
   notify: play.showNotice,
   charId: residentId,
+  // 寵物的便便他看到也會清（pets 在下面才建好，所以包一層）
+  messes: () => pets.home.value.messes,
+  cleanMess: (id, by) => pets.cleanMess(id, by),
+  swept: (id) => sweepAway(id, "shine"),
 });
 
 // ===== 照顧他：點床哄睡／叫起床、點浴缸泡澡 =====
@@ -688,40 +711,48 @@ function propZ(room: RoomId, box: Box, flat = false): number {
   }
   return flat ? LAYER.mark : zOf(base + 0.5);
 }
-/** 地上的小東西的位置、大小、哪一層（圖一格＝房間一格） */
-function propStyle(at: { room: RoomId; x: number; y: number }, rows: string[], flat = false) {
-  const box = { x: at.x, y: at.y, w: rows[0].length, h: rows.length };
-  return { left: `${u(stripX(at))}px`, top: `${u(at.y)}px`, width: `${u(box.w)}px`, height: `${u(box.h)}px`, zIndex: propZ(at.room, box, flat) };
+const sizeOf = (rows: string[]) => ({ w: rows[0].length, h: rows.length });
+const boxStyle = (room: RoomId, b: Box) => ({ left: `${u(stripX({ room, x: b.x }))}px`, top: `${u(b.y)}px`, width: `${u(b.w)}px`, height: `${u(b.h)}px` });
+/** 地上的小東西的位置、大小、哪一層（圖一格＝房間一格）。shade：圖右邊和下面多了影子（shadedSvg） */
+function propStyle(at: { room: RoomId; x: number; y: number }, size: { w: number; h: number }, opts: { flat?: boolean; shade?: boolean } = {}) {
+  const box = { x: at.x, y: at.y, ...size };
+  const drawn = opts.shade ? { ...box, w: box.w + SHADE_DX, h: box.h + SHADE_DY } : box;
+  return { ...boxStyle(at.room, drawn), zIndex: propZ(at.room, box, opts.flat) };
 }
-/** 平貼在地上的髒污 */
-const FLAT_DIRT: DirtKind[] = ["crumbs", "puddle", "dust"];
 
-/** 髒污畫在哪（水槽的碗、洗衣籃的衣服跟著家具走） */
+const starImage = pixelSvg(STAR_ROWS, { w: "#fffaf2", y: "#f7dc92" });
+const messImage = (name: string) => `${ASSET}mess/${name}.png`;
+/** 他正在清的那一處 */
+const working = computed(() => (life.walking.value ? null : chores.doing.value));
+
+/**
+ * 髒污畫在哪。圖照真正的前後排（沙發後面的灰塵球只露出頭、餅乾在餐桌底下），
+ * 點的地方另外放一個透明的按鈕：被家具蓋住的時候放到那件家具前面，才點得到。
+ */
 const dirtSpots = computed(() =>
   Object.keys(chores.dirt.value).flatMap((id) => {
     const def = DIRT_BY_ID[id];
     if (!def || !layouts[def.room]) return [];
-    const art = DIRT_ART[def.kind];
-    const pos = followAnchor([def.x, def.y], def.anchor, currentOf(def.room), defaultsOf(def.room));
-    const host = def.anchor ? roomItems.value[def.room].find((i) => i.id === def.anchor) : undefined;
+    const { room, w, h } = def;
+    const box = { ...dirtAt(def, currentOf(room), defaultsOf(room)), w, h };
+    const host = roomItems.value[room].find((i) => i.id === def.anchor);
+    const z = def.lies === "on" && host ? zOf(host.depth) + 1 : def.lies === "flat" ? LAYER.mark : zOf(box.y + h + 0.5 - (def.soft ?? 0));
     return [
       {
         id,
-        room: def.room,
-        label: `${ROOM_NAMES[def.room]}有點髒，點了打掃`,
-        src: dirtImages[def.kind],
-        style: {
-          ...propStyle({ room: def.room, ...pos }, art.rows, FLAT_DIRT.includes(def.kind)),
-          ...(host ? { zIndex: zOf(host.depth) + 1 } : {}),
-        },
+        room,
+        box,
+        label: `${ROOM_NAMES[room]}有點髒，點了打掃`,
+        src: messImage(id),
+        style: { ...boxStyle(room, box), zIndex: z },
+        hit: Math.max(z, propZ(room, box, def.lies === "flat")),
       },
     ];
   }),
 );
-const dirtImages = Object.fromEntries(Object.entries(DIRT_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<DirtKind, string>;
 
 // ===== 寵物（貓狗最多三隻、倉鼠最多三隻；用品、貓砂盆、便便、看醫生、散步在 usePetHome） =====
-const pets = usePetHome({ notify: play.showNotice });
+const pets = usePetHome({ notify: play.showNotice, pronoun, charId: residentId });
 /** 系統設定「減少動態」：寵物換姿勢不播過場、不做小動作 */
 const still = ref(typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 /** 全部寵物共用的一個時鐘（只排一個計時器，看不到的不算） */
@@ -746,6 +777,14 @@ const catDeps = {
   },
   notify: play.showNotice,
   pack: () => kitties,
+  tread: (who: string, from: Spot, seg: Seg) => messFx.tread(who, from, seg),
+  halted: (who: string) => messFx.halt(who),
+  // 床邊那堆衣服的中間；已經有別隻窩著就讓牠
+  nest: () => {
+    const heap = dirtSpots.value.find((d) => d.id === "b-clothes");
+    if (!heap || kitties.some((k) => k.cat.value && k.act.value === CLOTHES_ACT)) return null;
+    return { room: heap.room, x: heap.box.x + 18, y: heap.box.y + 13 };
+  },
   still,
 };
 /** 會在家裡走的（貓、狗）照領養的順序排；倉鼠住籠子，不在這裡 */
@@ -1076,15 +1115,15 @@ const catNow = ref(Date.now());
 const iconImages = Object.fromEntries(Object.entries(ICON_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<keyof typeof ICON_ART, string>;
 
 /** 飼料碗：有養貓才放；有貓糧時碗裡是滿的。貓狗站在碗後面低頭吃，碗排在牠們前面，剛好蓋住下巴 */
-const bowlImages = { empty: pixelSvg(BOWL_ART.empty, BOWL_PALETTE), full: pixelSvg(BOWL_ART.full, BOWL_PALETTE) };
-const bowlStyle = computed(() => propStyle(BOWL_SPOT, BOWL_ART.empty));
+const bowlImages = { empty: shadedSvg(BOWL_ART.empty, BOWL_PALETTE), full: shadedSvg(BOWL_ART.full, BOWL_PALETTE) };
+const bowlStyle = computed(() => propStyle(BOWL_SPOT, sizeOf(BOWL_ART.empty), { shade: true }));
 /** 狗碗：在貓碗右邊，藍色 */
-const dogBowlImages = { empty: pixelSvg(BOWL_ART.empty, DOG_BOWL_PALETTE), full: pixelSvg(BOWL_ART.full, DOG_BOWL_PALETTE) };
-const dogBowlStyle = computed(() => propStyle(DOG_BOWL_SPOT, BOWL_ART.empty));
+const dogBowlImages = { empty: shadedSvg(BOWL_ART.empty, DOG_BOWL_PALETTE), full: shadedSvg(BOWL_ART.full, DOG_BOWL_PALETTE) };
+const dogBowlStyle = computed(() => propStyle(DOG_BOWL_SPOT, sizeOf(BOWL_ART.empty), { shade: true }));
 
 /** 尿布墊（浴室，浴墊下面）：沒有了只剩一個框；有狗等著被帶過去時亮起來 */
 const padImages = { ready: pixelSvg(PAD_ART.ready.rows, PAD_ART.ready.palette), empty: pixelSvg(PAD_ART.empty.rows, PAD_ART.empty.palette) };
-const padStyle = computed(() => propStyle(PAD_SPOT, PAD_ART.ready.rows, true));
+const padStyle = computed(() => propStyle(PAD_SPOT, sizeOf(PAD_ART.ready.rows), { flat: true }));
 const padWanted = computed(() => kitties.some((k) => k.isDog.value && k.picked.value));
 
 /** 籠子（客廳角落，疊起來）：籠子的圖只畫一次，裡面的動物照花色畫 */
@@ -1286,44 +1325,112 @@ const stashSpot = computed(() => {
   if (!st || !spot) return null;
   return {
     label: `${spot.where}好像藏了什麼，點了找出來`,
-    style: propStyle(spot, STASH_ART.rows),
+    style: propStyle(spot, sizeOf(STASH_ART.rows)),
   };
 });
 
 /** 雪貂的碗：在貓碗左邊，綠色 */
 const ferretBowlImages = {
-  empty: pixelSvg(BOWL_ART.empty, { ...BOWL_PALETTE, r: "#7FB04A" }),
-  full: pixelSvg(BOWL_ART.full, { ...BOWL_PALETTE, r: "#7FB04A" }),
+  empty: shadedSvg(BOWL_ART.empty, { ...BOWL_PALETTE, r: "#7FB04A" }),
+  full: shadedSvg(BOWL_ART.full, { ...BOWL_PALETTE, r: "#7FB04A" }),
 };
-const ferretBowlStyle = computed(() => propStyle(FERRET_BOWL_SPOT, BOWL_ART.empty));
+const ferretBowlStyle = computed(() => propStyle(FERRET_BOWL_SPOT, sizeOf(BOWL_ART.empty), { shade: true }));
 function cageOnScreen(x: number): boolean {
   const left = u(x) + stripOffset.value - scrollX.value;
   return left > -u(CAGE_W) && left < stageW.value;
 }
 
 /** 貓砂盆（浴室）：乾淨、髒、沒貓砂 */
-const litterImages = Object.fromEntries(Object.entries(LITTER_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<keyof typeof LITTER_ART, string>;
+const litterImages = Object.fromEntries(Object.entries(LITTER_ART).map(([k, a]) => [k, shadedSvg(a.rows, a.palette)])) as Record<keyof typeof LITTER_ART, string>;
 const litterState = computed(() => (pets.home.value.stock.litter <= 0 ? "empty" : pets.home.value.box >= BOX_FULL_NEAT ? "dirty" : "clean"));
-const litterStyle = computed(() => propStyle(LITTER_SPOT, LITTER_ART.clean.rows));
+const litterStyle = computed(() => propStyle(LITTER_SPOT, sizeOf(LITTER_ART.clean.rows), { shade: true }));
 /** 有貓在等著被帶去貓砂盆：貓砂盆亮起來 */
 const litterWanted = computed(() => kitties.some((k) => !k.isDog.value && k.picked.value));
 
 /** 地上的便便（點了清掉，沒有錢） */
-const messImages = Object.fromEntries(Object.entries(MESS_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<MessKind, string>;
 const messSpots = computed(() =>
   Object.entries(pets.home.value.messes).flatMap(([id, kind]) => {
     const spot = MESS_BY_ID[id];
     if (!spot) return [];
-    const art = MESS_ART[kind];
-    return [
-      {
-        id,
-        room: spot.room,
-        src: messImages[kind],
-        style: propStyle(spot, art.rows, kind === "pee"),
-      },
-    ];
+    const box = { x: spot.x, y: spot.y, ...MESS_SIZE[kind] };
+    return [{ id, room: spot.room, box, kind, src: messImage(kind), style: propStyle(spot, MESS_SIZE[kind], { flat: kind === "pee" }) }];
   }),
+);
+
+// ===== 清掉的那一下、濕腳印 =====
+
+const WET_DIRT: Record<string, WetInk> = { "k-spill": "milk", "t-puddle": "water", "t-foam": "soap" };
+/** 地上濕濕的地方：寵物踩過會留下腳印 */
+const wetSpots = computed<WetSpot[]>(() => [
+  // 濕腳印那一長條只有上面那灘是水
+  ...dirtSpots.value.flatMap((d) => (WET_DIRT[d.id] ? [{ room: d.room, ...d.box, h: Math.min(d.box.h, 13), ink: WET_DIRT[d.id] }] : [])),
+  ...messSpots.value.flatMap((m) => (m.kind === "pee" ? [{ room: m.room, ...m.box, ink: "pee" as const }] : [])),
+]);
+const messFx = useMessFx({ still, wet: () => wetSpots.value });
+const pawImages = Object.fromEntries(
+  Object.entries({ water: "#bfe3f5", milk: "#fffaf2", soap: "#a6dcae", pee: "#ecd06a" }).map(([k, c]) => [k, pixelSvg(PAW_ROWS, { w: c })]),
+) as Record<WetInk, string>;
+const pawStyle = (p: { room: RoomId; x: number; y: number; delay: number; wet: number }) => ({
+  left: `${u(stripX(p) - 2.5)}px`,
+  top: `${u(p.y - 3)}px`,
+  width: `${u(5)}px`,
+  height: `${u(5)}px`,
+  zIndex: LAYER.mark,
+  animationDelay: `${Math.round(p.delay)}ms`,
+  "--wet": 0.35 + p.wet * 0.6,
+});
+
+/** 工具放在髒污上：掃把立著，抹布、海綿貼著地 */
+const TOOL_SIZE = { broom: { w: 14, h: 32 }, mop: { w: 16, h: 32 }, cloth: { w: 16, h: 10 }, sponge: { w: 15, h: 12 } };
+/** hand：他在髒污的哪一邊（1 = 右邊）。桿子往他那邊斜、靠近他那一側掃；0 = 你點的，整片擦過去 */
+function toolStyle(box: Box, tool: CleanTool, hand = 0) {
+  const t = TOOL_SIZE[tool];
+  // 一長條的水漬只擦上面那灘
+  const base = Math.min(box.h, 16);
+  const room = (box.w - t.w) / 2;
+  const reach = hand ? 3 : Math.max(2, room + 2);
+  const x = room + hand * Math.max(0, room - 1);
+  return { left: `${u(x)}px`, top: `${u(base - t.h + (t.h > 20 ? 1 : -1))}px`, "--lean": `${hand * 22}deg`, width: `${u(t.w)}px`, height: `${u(t.h)}px`, "--reach": `${u(reach)}px`, "--px": `${s.value}px` };
+}
+
+type MessLike = { id: string; room: RoomId; box: Box; src: string; style: Record<string, string | number> };
+const messById = (id: string): MessLike | undefined => dirtSpots.value.find((d) => d.id === id) ?? messSpots.value.find((m) => m.id === id);
+/** 清掉的那一下：擦一擦（或撿起來）、冒亮晶晶。東西已經從存檔拿掉了，這裡只是畫面 */
+function sweepAway(id: string, how?: "shine") {
+  const m = messById(id);
+  if (!m) return;
+  const name = how ? null : cleanToolOf(id);
+  const tool = name && { src: messImage(`tool-${name}`), name, style: toolStyle(m.box, name) };
+  messFx.sweep({ src: m.src, tool, how: how ?? (tool ? "wipe" : "pick"), style: { ...m.style, zIndex: Math.max(Number(m.style.zIndex), zOf(m.box.y + m.box.h)) + 2 } });
+}
+function cleanDirt(id: string) {
+  sweepAway(id);
+  void chores.clean(id, "user");
+}
+function cleanPetMess(id: string) {
+  sweepAway(id);
+  pets.cleanMess(id);
+}
+
+/** 他在清哪一處：拿著工具在上面掃；背對我們洗碗的時候看不到手 */
+const broomView = computed(() => {
+  const id = working.value;
+  const m = id ? messById(id) : undefined;
+  const tool = id ? cleanToolOf(id, "resident") : null;
+  if (!m || !tool || meAct.value?.pose === "back") return null;
+  return { src: messImage(`tool-${tool}`), style: { ...m.style, zIndex: Math.max(Number(m.style.zIndex), meZ.value) + 1 }, inner: toolStyle(m.box, tool, life.me.x > m.box.x + m.box.w / 2 ? 1 : -1) };
+});
+// 走到了：轉過去對著髒的地方
+watch(working, (id) => {
+  const m = id ? messById(id) : undefined;
+  if (m) life.facing.value = m.box.x + m.box.w / 2 > life.me.x ? 1 : -1;
+});
+// 衣服收走了：窩在上面的那隻站起來
+watch(
+  () => "b-clothes" in chores.dirt.value,
+  (there) => {
+    if (!there) kitties.forEach((k) => k.nestGone());
+  },
 );
 
 function openCatSheet(focus: string | null = null) {
@@ -1758,12 +1865,12 @@ function setDockApps(apps: string[]) {
 const todoIcons = computed<Record<TodoIcon, string>>(() => ({
   sick: iconImages.sick,
   urge: iconImages.urge,
-  poop: messImages.poop,
+  poop: messImage("poop"),
   litter: litterImages.dirty,
   walk: pixelSvg(walkerArt("dog", "brown").art["walk-a"], SPECIES_COLORS.dog.brown?.palette ?? {}),
   cage: cageImages.front,
   supply: bowlImages.empty,
-  dirt: dirtImages.dust,
+  dirt: messImage("l-dust-b"),
   letter: giftImages.note,
   dish: giftImages.dish,
   stash: stashImage,
@@ -2447,20 +2554,32 @@ function labelStyle(room: RoomId, it: RenderItem) {
         </template>
       </template>
 
-      <!-- 髒污：點了打掃（靜態的圖，不動） -->
+      <!-- 髒污：圖照前後排，點的地方另外放（被家具蓋住也點得到）。他在清的那一處會分幾次變淡 -->
       <template v-if="!editMode">
-        <button
-          v-for="d in dirtSpots"
-          :key="`dirt-${d.id}`"
-          class="ph-dirt"
-          :class="{ 'is-spot': spotlight === 'dirt' }"
-          :style="[d.style, spotlight === 'dirt' ? { zIndex: LAYER.over } : {}]"
-          :aria-label="d.label"
-          @click.stop="chores.clean(d.id, 'user')"
-        >
-          <img :src="d.src" alt="" draggable="false" />
-          <span v-if="spotlight === 'dirt'" class="ph-spot-mark" aria-hidden="true"></span>
-        </button>
+        <template v-for="d in dirtSpots" :key="`dirt-${d.id}`">
+          <img class="ph-mess" :class="{ 'is-scrub': working === d.id }" :src="d.src" :style="d.style" alt="" draggable="false" />
+          <button
+            class="ph-dirt"
+            :class="{ 'is-spot': spotlight === 'dirt' }"
+            :style="[d.style, { zIndex: spotlight === 'dirt' ? LAYER.over : d.hit }]"
+            :aria-label="d.label"
+            @click.stop="cleanDirt(d.id)"
+          >
+            <span v-if="spotlight === 'dirt'" class="ph-spot-mark" aria-hidden="true"></span>
+          </button>
+        </template>
+        <!-- 踩過水的濕腳印：一個一個出現，慢慢乾掉 -->
+        <img v-for="p in messFx.prints.value" :key="`paw-${p.key}`" class="ph-paw" :src="pawImages[p.ink]" :style="pawStyle(p)" alt="" draggable="false" />
+        <!-- 他拿著掃把、抹布在清 -->
+        <div v-if="broomView" class="ph-ghost" :class="{ 'is-offscreen': !meVisible }" :style="broomView.style" aria-hidden="true">
+          <img class="ph-tool is-work" :src="broomView.src" :style="broomView.inner" alt="" draggable="false" />
+        </div>
+        <!-- 清掉的那一下 -->
+        <div v-for="g in messFx.ghosts.value" :key="`gone-${g.key}`" class="ph-ghost" :class="`is-${g.how}`" :style="g.style" aria-hidden="true">
+          <img class="ph-ghost-mess" :src="g.src" alt="" draggable="false" />
+          <img v-if="g.tool" class="ph-tool" :class="`is-${g.tool.name}`" :src="g.tool.src" :style="g.tool.style" alt="" draggable="false" />
+          <img v-for="i in 5" :key="i" class="ph-star" :src="starImage" :style="{ width: `${u(7)}px`, height: `${u(7)}px` }" alt="" draggable="false" />
+        </div>
       </template>
 
       <!-- 他 -->
@@ -2469,7 +2588,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <div
           v-if="dollPose"
           class="ph-me-sprite ph-doll"
-          :class="{ 'is-hop': !life.walking.value && !soaking && (meAct?.hop || play.mood.value === 'happy') }"
+          :class="{ 'is-hop': !life.walking.value && !soaking && (meAct?.hop || play.mood.value === 'happy'), 'is-busy': !!working }"
           :style="spriteStyle"
         >
           <img v-for="(src, n) in dollFrames" v-show="n === dollFrame" :key="n" :src="src" alt="" draggable="false" />
@@ -2477,7 +2596,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <img
           v-else-if="dollChecked"
           class="ph-me-sprite"
-          :class="{ 'is-hop': !life.walking.value && (meAct?.hop || play.mood.value === 'happy') }"
+          :class="{ 'is-hop': !life.walking.value && (meAct?.hop || play.mood.value === 'happy'), 'is-busy': !!working }"
           :src="spriteSrc"
           alt=""
           draggable="false"
@@ -2637,9 +2756,9 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :class="{ 'is-spot': spotlight === 'mess' }"
           :style="[m.style, spotlight === 'mess' ? { zIndex: LAYER.over } : {}]"
           aria-label="地上的便便，點了清掉"
-          @click.stop="pets.cleanMess(m.id)"
+          @click.stop="cleanPetMess(m.id)"
         >
-          <img :src="m.src" alt="" draggable="false" />
+          <img :class="{ 'is-scrub': working === m.id }" :src="m.src" alt="" draggable="false" />
           <span v-if="spotlight === 'mess'" class="ph-spot-mark" aria-hidden="true"></span>
         </button>
       </template>
@@ -3174,6 +3293,235 @@ function labelStyle(room: RoomId, it: RenderItem) {
   width: 44px;
   height: 44px;
   transform: translate(-50%, -50%);
+}
+
+/* 髒污的圖（點的地方是上面那個 .ph-dirt） */
+.ph-mess,
+.ph-paw,
+.ph-ghost {
+  position: absolute;
+  pointer-events: none;
+}
+
+.ph-mess,
+.ph-paw,
+.ph-ghost img {
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  -webkit-user-drag: none;
+}
+
+/* 他在清：分四次變淡（跟 houseLogic 的 CHORE_MS 一樣長） */
+.is-scrub {
+  animation: ph-scrub 12s linear forwards;
+}
+
+@keyframes ph-scrub {
+  0%,
+  22% {
+    opacity: 1;
+  }
+  24%,
+  46% {
+    opacity: 0.78;
+  }
+  48%,
+  70% {
+    opacity: 0.54;
+  }
+  72%,
+  92% {
+    opacity: 0.3;
+  }
+  94%,
+  100% {
+    opacity: 0.12;
+  }
+}
+
+.ph-ghost-mess {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ph-tool {
+  position: absolute;
+  transform-origin: 50% 100%;
+  animation: ph-wipe 0.6s steps(12) both;
+}
+
+/* 掃把左右掃、抹布和海綿來回擦：一格一格動，跟其他像素動畫一樣 */
+@keyframes ph-wipe {
+  0% {
+    transform: translate(calc(var(--reach) * -1), 0) rotate(0);
+  }
+  33% {
+    transform: translate(var(--reach), 0) rotate(0);
+  }
+  66% {
+    transform: translate(calc(var(--reach) * -0.8), var(--px)) rotate(0);
+  }
+  100% {
+    transform: translate(var(--reach), 0) rotate(0);
+  }
+}
+
+.ph-tool.is-broom {
+  animation-name: ph-broom;
+}
+
+@keyframes ph-broom {
+  0% {
+    transform: translateX(calc(var(--reach) * -1)) rotate(14deg);
+  }
+  33% {
+    transform: translateX(var(--reach)) rotate(-14deg);
+  }
+  66% {
+    transform: translateX(calc(var(--reach) * -0.8)) rotate(14deg);
+  }
+  100% {
+    transform: translateX(var(--reach)) rotate(-14deg);
+  }
+}
+
+/* 他拿著的：桿子往他那邊斜，前端慢慢來回，掃到他走開 */
+.ph-tool.is-work {
+  animation: ph-work 0.96s steps(4) infinite alternate;
+}
+
+@keyframes ph-work {
+  from {
+    transform: translateX(calc(var(--reach) * -1)) rotate(calc(var(--lean) + 6deg));
+  }
+  to {
+    transform: translateX(var(--reach)) rotate(calc(var(--lean) - 6deg));
+  }
+}
+
+/* 你點的：工具擦過去，髒污跟著不見；用撿的往上飛走 */
+.is-wipe .ph-ghost-mess {
+  animation: ph-gone 0.6s steps(4) both;
+}
+.is-pick .ph-ghost-mess {
+  animation: ph-pick 0.45s cubic-bezier(0.3, -0.4, 0.7, 1) both;
+}
+.is-shine .ph-ghost-mess {
+  display: none;
+}
+@keyframes ph-gone {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ph-pick {
+  0% {
+    transform: none;
+    opacity: 1;
+  }
+  35% {
+    transform: scale(1.1, 0.85);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-160%) scale(0.5);
+    opacity: 0;
+  }
+}
+
+.ph-star {
+  position: absolute;
+  opacity: 0;
+  margin: -10px 0 0 -10px;
+  animation: ph-star 0.36s steps(4) forwards;
+}
+.ph-star:nth-last-child(1) {
+  left: 8%;
+  top: 60%;
+  animation-delay: 0.36s;
+}
+.ph-star:nth-last-child(2) {
+  left: 88%;
+  top: 30%;
+  animation-delay: 0.42s;
+}
+.ph-star:nth-last-child(3) {
+  left: 46%;
+  top: 0;
+  animation-delay: 0.48s;
+}
+.ph-star:nth-last-child(4) {
+  left: 70%;
+  top: 90%;
+  animation-delay: 0.52s;
+}
+.ph-star:nth-last-child(5) {
+  left: 26%;
+  top: 20%;
+  animation-delay: 0.54s;
+}
+.is-shine .ph-star {
+  animation-delay: 0s;
+}
+.is-shine .ph-star:nth-last-child(even) {
+  animation-delay: 0.16s;
+}
+
+@keyframes ph-star {
+  0% {
+    transform: scale(0.2);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+
+/* 濕腳印：時間到才踩下去，然後慢慢乾 */
+.ph-paw {
+  opacity: 0;
+  animation: ph-dry 9s linear both;
+}
+
+@keyframes ph-dry {
+  0% {
+    opacity: 0;
+  }
+  1% {
+    opacity: var(--wet);
+  }
+  40% {
+    opacity: var(--wet);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 他在掃地、擦地：身體跟著左右晃一格 */
+.ph-me-sprite.is-busy {
+  animation: ph-busy 0.96s steps(1) infinite;
+}
+
+@keyframes ph-busy {
+  0% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 2px 0;
+  }
 }
 
 /* 一圈白框慢慢擴散＋上面一個往下指的箭頭（只動 transform、opacity） */
@@ -3764,11 +4112,29 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .is-offscreen .ph-bath-bubble,
 .is-offscreen .ph-bath-water,
 .is-offscreen .ph-zs span,
-.is-offscreen .ph-me-sprite.is-hop {
+.is-offscreen .ph-me-sprite.is-hop,
+.is-offscreen .ph-me-sprite.is-busy,
+.is-offscreen .ph-tool {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* 清掉就直接淡出，工具和亮晶晶不出現 */
+  .ph-star,
+  .ph-ghost:not(.is-shine) .ph-tool:not(.is-work) {
+    display: none;
+  }
+  .ph-tool.is-work,
+  .ph-me-sprite.is-busy {
+    animation: none;
+  }
+  .ph-tool.is-work {
+    transform: rotate(var(--lean));
+  }
+  .is-pick .ph-ghost-mess {
+    animation-name: ph-gone;
+  }
+
   .ph-me-sprite.is-hop,
   .ph-zs span,
   .ph-steam i,

@@ -4,7 +4,7 @@
  *
  * 省電：存檔只在「發生事情」時寫（買了、照顧了、生病了、上廁所了），不照時間寫。
  */
-import { ref } from "vue";
+import { ref, type Ref } from "vue";
 import {
   awayUntil,
   careCat,
@@ -55,7 +55,7 @@ const DAY = 24 * 3_600_000;
 
 export type PetHomeStore = ReturnType<typeof usePetHome>;
 
-export function usePetHome(deps: { notify: (text: string) => void }) {
+export function usePetHome(deps: { notify: (text: string) => void; pronoun?: Ref<string>; charId?: Ref<string | null> }) {
   const home = ref<PetHome>(loadHouseLifeState().pets);
 
   function save() {
@@ -311,12 +311,13 @@ export function usePetHome(deps: { notify: (text: string) => void }) {
     logHouseNews("{user}把貓砂盆鏟乾淨了", "user");
   }
 
-  function cleanMess(id: string) {
+  function cleanMess(id: string, by: "user" | "resident" = "user") {
     if (!(id in home.value.messes) || !MESS_BY_ID[id]) return;
     const { [id]: _gone, ...rest } = home.value.messes;
     set({ ...home.value, messes: rest });
-    deps.notify("清乾淨了");
-    logHouseNews(`{user}把${ROOM_NAMES[MESS_BY_ID[id].room]}地上的便便清乾淨了`, "user");
+    const where = ROOM_NAMES[MESS_BY_ID[id].room];
+    deps.notify(by === "user" ? "清乾淨了" : `${deps.pronoun?.value ?? "他"}把${where}地上的便便清掉了`);
+    logHouseNews(`${by === "user" ? "{user}" : "{char}"}把${where}地上的便便清乾淨了`, by === "user" ? "user" : "char", deps.charId?.value ?? undefined);
   }
 
   function rename(id: string, name: string) {

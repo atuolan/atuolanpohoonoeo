@@ -192,12 +192,17 @@ export function pickAct(scene: Scene, current: string | null, room: RoomId | nul
 /** 「少走動」時每件事做的時間乘幾倍 */
 export const CALM_FACTOR = 4;
 
+/** 他清一處要多久：髒污會分幾次變淡（PixelHouseHome 的 ph-scrub 動畫一樣長） */
+export const CHORE_MS = 12_000;
+
 /**
  * 每件事做多久（毫秒）：睡覺 3～5 分鐘、泡澡 1.5～2 分鐘，其他 20～40 秒。
  * calm（設定的「少走動」）：再乘 4 倍，一兩分鐘才換一件事，比較省電。
  */
 export function dwellMs(act: string, rand: () => number = Math.random, calm = false): number {
   if (act === "soak") return 90_000 + rand() * 30_000;
+  // 打掃：清完就走（「少走動」也一樣，不會站在那裡一直掃）
+  if (act.startsWith("clean:")) return CHORE_MS;
   const base = act === "sleep" ? 180_000 + rand() * 120_000 : 20_000 + rand() * 20_000;
   return calm ? base * CALM_FACTOR : base;
 }

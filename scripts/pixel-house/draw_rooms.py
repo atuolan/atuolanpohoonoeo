@@ -8,7 +8,8 @@
 畫法在 draw/kit.py，每間房一個檔：draw/living.py、bedroom.py、kitchen.py、bath.py；
 商店賣的擺件在 draw/decor.py（輸出 public/pixel-house/decor/）；
 家具的款式（換色、換花樣）在 draw/skins.py（輸出 public/pixel-house/skins/）；
-窗外的風景在 draw/view.py（輸出 public/pixel-house/view/）。
+窗外的風景在 draw/view.py（輸出 public/pixel-house/view/）；
+髒亂和打掃的工具在 draw/mess.py（輸出 public/pixel-house/mess/）。
 """
 import os
 import sys
@@ -22,6 +23,7 @@ import bedroom  # noqa: E402
 import decor  # noqa: E402
 import kitchen  # noqa: E402
 import living  # noqa: E402
+import mess  # noqa: E402
 import skins  # noqa: E402
 import view  # noqa: E402
 
@@ -68,6 +70,7 @@ def main():
             print(f"擺件: {len(decor.save())} 件")
             print(f"款式: {len(skins.save())} 種")
             print(f"窗外: {len(view.save())} 種光線")
+            print(f"髒亂: {len(mess.save())} 張")
 
 
 if __name__ == "__main__":

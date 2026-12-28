@@ -31,6 +31,15 @@ python3 -I scripts/pixel-house/draw_rooms.py --preview <資料夾> kitchen   # �
 - 窗戶的玻璃要是空的（透明），風景墊在後面；玻璃的位置在 `draw/common.py` 的 `glass_of` 和 `roomView.ts` 的 `glassOf`，兩邊要一起改
 - 他洗澡時拉上的浴簾是 `bath/items/curtain-closed.png`（款式：`skins/bath/curtain/<款式>-closed.png`），要跟沒拉的一樣大
 
+### 髒亂和打掃的工具
+
+`draw/mess.py`：跟四間房一起畫，輸出 `public/pixel-house/mess/`。
+
+- `<id>.png`：一處一張（id 是 `houseChores.ts` 的 `DIRT`），看得出是怎麼弄髒的，不要共用。`pee.png`、`poop.png` 是寵物的。立體的東西影子直接畫在圖裡（`ground()`）
+- `tool-*.png`：掃把、拖把、抹布、海綿（打掃的那一下才出現）
+- 改了圖的大小，`DIRT` 的 `w`、`h`（便便是 `petHome.ts` 的 `MESS_SIZE`）要一起改，`houseMess.test.ts` 會檢查
+- 位置跟著旁邊那件家具（`anchor`）：平貼地上（`lies: "flat"`）、疊在家具上（`"on"`）、站在地上照底部排前後（不寫）。被家具蓋住也點得到，點的地方是另外一個透明按鈕
+
 ### 誰在前、誰在後
 
 程式照「腳踩在第幾列」排，不用在圖上處理（`src/components/pixelHouse/houseDepth.ts`）。畫家具時只要注意：圖的最下面一列就是它站的地方。

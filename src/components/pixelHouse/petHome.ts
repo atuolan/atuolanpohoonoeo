@@ -226,15 +226,17 @@ export interface MessSpot {
   room: RoomId;
   x: number;
   y: number;
+  /** 他來清的時候站哪 */
+  stand: [number, number];
 }
 
 /** 隨地大小便可能出現的地方（跟家事的髒污分開；清掉沒有錢） */
 export const MESS_SPOTS: MessSpot[] = [
-  { id: "mess-living-a", room: "living", x: 22, y: 198 },
-  { id: "mess-living-b", room: "living", x: 96, y: 206 },
-  { id: "mess-bedroom", room: "bedroom", x: 100, y: 186 },
-  { id: "mess-kitchen", room: "kitchen", x: 28, y: 192 },
-  { id: "mess-bath", room: "bath", x: 100, y: 180 },
+  { id: "mess-living-a", room: "living", x: 22, y: 190, stand: [48, 197] },
+  { id: "mess-living-b", room: "living", x: 88, y: 186, stand: [76, 192] },
+  { id: "mess-bedroom", room: "bedroom", x: 44, y: 163, stand: [66, 172] },
+  { id: "mess-kitchen", room: "kitchen", x: 28, y: 186, stand: [58, 192] },
+  { id: "mess-bath", room: "bath", x: 100, y: 186, stand: [86, 194] },
 ];
 export const MESS_BY_ID: Record<string, MessSpot> = Object.fromEntries(MESS_SPOTS.map((m) => [m.id, m]));
 
@@ -583,7 +585,8 @@ export function treatCat(home: PetHome, catId: string, now: number): PetHome {
 
 // ===== 圖（用程式畫） =====
 
-const INK = "#3B2A26";
+/** 外框跟家具同一個顏色（scripts/pixel-house/draw/kit.py 的 ol） */
+const INK = "#5b3a29";
 
 export const LITTER_ART: Record<"clean" | "dirty" | "empty", { rows: string[]; palette: Record<string, string> }> = {
   clean: {
@@ -624,29 +627,8 @@ export const LITTER_ART: Record<"clean" | "dirty" | "empty", { rows: string[]; p
   },
 };
 
-export const MESS_ART: Record<MessKind, { rows: string[]; palette: Record<string, string> }> = {
-  pee: {
-    rows: [
-      "...yyyyyyy...",
-      ".yyyyllyyyyy.",
-      "yyyyyyyyyylyy",
-      ".yyyyyyyyyy..",
-      "...yyyyyy....",
-    ],
-    palette: { y: "#E8CF6A", l: "#F6E7A6" },
-  },
-  poop: {
-    rows: [
-      "...oo...",
-      "..obbo..",
-      ".obbbbo.",
-      "obbhbbbo",
-      "obbbbbbo",
-      ".oooooo.",
-    ],
-    palette: { o: "#4A2E1C", b: "#7A4A2A", h: "#9A6A44" },
-  },
-};
+/** 地上的便便、尿尿多大（圖在 public/pixel-house/mess/，scripts/pixel-house/draw/mess.py 畫的） */
+export const MESS_SIZE: Record<MessKind, { w: number; h: number }> = { pee: { w: 18, h: 6 }, poop: { w: 12, h: 10 } };
 
 /** 頭上的小圖示：生病（溫度計）、想上廁所（驚嘆號） */
 export const ICON_ART: Record<"sick" | "urge", { rows: string[]; palette: Record<string, string> }> = {

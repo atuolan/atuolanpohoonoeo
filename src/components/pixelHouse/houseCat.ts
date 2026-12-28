@@ -386,7 +386,7 @@ export const BOWL_ART: Record<"empty" | "full", string[]> = {
   empty: ["..........", "oooooooooo", "orrrrrrrro", ".orrrrrro.", "..oooooo.."],
   full: ["..okkkko..", "oooooooooo", "orrrrrrrro", ".orrrrrro.", "..oooooo.."],
 };
-export const BOWL_PALETTE: Record<string, string> = { o: "#3B2A26", r: "#E8627A", k: "#9A6A3A" };
+export const BOWL_PALETTE: Record<string, string> = { o: "#5b3a29", r: "#E8627A", k: "#9A6A3A" };
 /** 碗放在廚房的哪裡（房間格子，左上角）：冰箱前面的地上（避開右邊換房間的箭頭） */
 export const BOWL_SPOT = { room: "kitchen" as RoomId, x: 94, y: 186 };
 
@@ -776,6 +776,9 @@ export interface CatActDef {
 /** 跳上窗台前、跳下來後站的地方（靠牆的地板） */
 export const PERCH_FLOOR_Y = 162;
 
+/** 窩在他脫下來的衣服上（地上有那一堆的時候才會去，見 useHouseCat 的 nest） */
+export const CLOTHES_ACT = "nap-clothes";
+
 /** 固定位置的事。「蹭他」和「跟著他」的位置是他現在在哪，另外算 */
 export const CAT_ACTS: Record<string, CatActDef> = {
   "nap-sofa": { room: "living", x: 30, y: 236, anchor: "sofa", pose: "sleep", on: "sofa", label: "在沙發上睡覺" },
@@ -797,6 +800,7 @@ export const CAT_ACTS: Record<string, CatActDef> = {
   "sit-door": { room: "living", x: 110, y: 166, anchor: "door", pose: "sit", label: "在門口等" },
   // 廚房餐桌前面的地上、浴室的浴墊上：午睡也會換地方
   "nap-kitchen": { room: "kitchen", x: 64, y: 268, pose: "sleep", label: "在廚房地上打盹" },
+  [CLOTHES_ACT]: { room: "bedroom", x: 87, y: 199, anchor: "bed", pose: "sleep", label: "窩在脫下來的衣服上" },
   "nap-bath": { room: "bath", x: 52, y: 249, anchor: "bath-mat", pose: "sleep", label: "在浴墊上睡覺" },
 };
 

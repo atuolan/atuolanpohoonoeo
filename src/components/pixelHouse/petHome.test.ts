@@ -13,7 +13,6 @@ import {
   litterChance,
   LITTER_ART,
   MAX_CATS,
-  MESS_ART,
   MESS_SPOTS,
   parsePetHome,
   sickRiskPerHour,
@@ -154,7 +153,7 @@ describe("上廁所", () => {
       expect(m.x + 13).toBeLessThanOrEqual(ROOM_W);
       expect(m.y).toBeLessThan(ROOM_H);
     }
-    for (const art of [...Object.values(LITTER_ART), ...Object.values(MESS_ART), ...Object.values(ICON_ART)]) {
+    for (const art of [...Object.values(LITTER_ART), ...Object.values(ICON_ART)]) {
       expect(new Set(art.rows.map((r) => r.length)).size).toBe(1);
       for (const ch of new Set(art.rows.join("").replace(/\./g, ""))) expect(art.palette[ch], ch).toBeTruthy();
     }

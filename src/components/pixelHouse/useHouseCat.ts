@@ -20,6 +20,7 @@ import {
   CAT_RUB,
   CAT_RUB_LABEL,
   CAT_WANDER,
+  CLOTHES_ACT,
   CAT_WANDER_LABEL,
   pickWanderSpot,
   hungryBelow,
@@ -59,6 +60,8 @@ export const URGE_MS = 15_000;
 const HIDE_ACT = "hide";
 /** 換一件事的時候，貓和雪貂有多少機會躲起來 */
 const HIDE_CHANCE = 0.09;
+/** 地上有脫下來的衣服時，貓和雪貂有多少機會去窩在上面 */
+const NEST_CHANCE = 0.2;
 /** 站在貓砂盆上的位置（腳） */
 const LITTER_ACT = "litter";
 /** 想上廁所：原地等 */
@@ -109,6 +112,11 @@ export function useHouseCat(
     notify: (text: string) => void;
     /** 家裡會走的寵物（打招呼、追逐用） */
     pack?: () => HouseCat[];
+    /** 走了一段路／半路停下來（踩過地上的水會留下濕腳印） */
+    tread?: (who: string, from: Spot, seg: Seg) => void;
+    halted?: (who: string) => void;
+    /** 地上有沒有一堆脫下來的衣服可以窩（貓最愛），在哪；有別隻窩著就沒有 */
+    nest?: () => Spot | null;
     /** 系統設定「減少動態」 */
     still?: Ref<boolean>;
   },
@@ -367,6 +375,7 @@ export function useHouseCat(
   /** 原地停下來（正在跳的話讓牠跳完，直接算到了） */
   function halt() {
     clearTimers();
+    if (seg) deps.halted?.(catId.value ?? "");
     if (seg && !seg.s.jump) Object.assign(me, spotNow());
     seg = null;
     tween.set(me.y);
@@ -389,6 +398,7 @@ export function useHouseCat(
     } else if (host !== undefined) tween.set(host === -1 ? me.y : host);
     else tween.run(me.y, s.to.y, s.ms, s.ease, deps.lines(s.to.room));
     leaving.value = seg.from;
+    deps.tread?.(catId.value ?? "", seg.from, s);
     moveMs.value = s.ms;
     moveEase.value = EASE_CSS[s.ease];
     Object.assign(me, s.to);
@@ -485,6 +495,7 @@ export function useHouseCat(
       return { room: LITTER_SPOT.room, x: LITTER_SPOT.x + 9, y: LITTER_SPOT.y + 5 };
     }
     if (key === URGE_ACT) return { ...me };
+    if (key === CLOTHES_ACT) return deps.nest?.() ?? { ...me };
     if (key === HIDE_ACT) return hideTo ? { room: hideTo.room, x: hideTo.x, y: hideTo.y, on: hideTo.on } : { ...me };
     if (key === CAT_WANDER) return wanderTo ? open(wanderTo) : { ...me };
     // 狗碗在貓碗右邊：站在碗後面一點，頭朝右低下去埋進碗裡（畫面那邊在牠前面再疊一個碗）
@@ -511,6 +522,7 @@ export function useHouseCat(
       hideTo = list[Math.floor(Math.random() * list.length)] ?? null;
       if (hideTo) return HIDE_ACT;
     }
+    if (kind.value !== "dog" && !listless.value && act.value !== CLOTHES_ACT && deps.nest?.() && Math.random() < NEST_CHANCE) return CLOTHES_ACT;
     const next = pickCatAct({
       scene: deps.scene.value,
       current: act.value,
@@ -1155,6 +1167,13 @@ export function useHouseCat(
     leapTo(groundBy(at.room, host, me.x, deps.blocks(at.room)), land, false);
   }
 
+  /** 窩著的衣服被收走了：站起來換個地方 */
+  function nestGone() {
+    if (act.value !== CLOTHES_ACT || mode.value !== "free" || paused || dead) return;
+    wanderTo = pickWanderSpot(me.room);
+    goTo(CAT_WANDER);
+  }
+
   // ----- 玩玩具（HousePetToy.vue 每隔一下叫一次） -----
 
   /** 開始玩：放下手邊的事 */
@@ -1538,6 +1557,7 @@ export function useHouseCat(
     hideAt,
     fidget,
     popOut,
+    nestGone,
     busy,
     runTo,
     leapTo,
