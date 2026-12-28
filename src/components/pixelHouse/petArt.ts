@@ -3,6 +3,7 @@
  *
  * 省電：倉鼠跑滾輪只用 CSS 換兩張圖（opacity），不用計時器；籠子在畫面外就停。
  */
+import { BEAGLE_DOG_ART, BLACK_SHIBA_DOG_ART, CORGI_DOG_ART, PUG_DOG_ART } from "./dogBreedArt";
 import { CAT_ART, CAT_H, CAT_W, CAT_ZZZ, CAT_ZZZ_SPOT, type CagePose, type CatPose, type HamsterPose, type PetSpecies } from "./houseCat";
 
 // ===== 狗：格子 47×33（使用者畫的），畫面上一格 6/11 點，面向右，腳底在最下面一列 =====
@@ -14,7 +15,8 @@ export const DOG_H = 33 * DOG_CELL;
 
 /**
  * 使用者畫的垂耳小狗（原稿朝左，這裡左右翻成朝右；原稿 scripts/pixel-house/source/dog-sheet.png）。
- * 字母是部位，顏色由花色決定（DOG_COLORS）：o 外框（眼睛也是）｜w 奶油色的毛｜s 花斑｜k 耳朵｜g 遠的腳｜i 眼睛反光
+ * 字母是部位，顏色由花色決定（DOG_COLORS）：o 外框（眼睛也是）｜w 奶油色的毛｜s 花斑｜k 耳朵｜g 遠的腳｜i 眼睛反光｜r 腮紅
+ * 腮紅是後來加的（使用者同意）：坐著、吃飯兩邊各 2 格，走路、睡覺眼睛下面 2 格。走路 1 腳中間補了一格外框缺口
  */
 export const DOG_ART: Record<CatPose, string[]> = {
   "walk-a": [
@@ -35,7 +37,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     "...owwwssssookkkkksoookkkkkossssooowwwwwwo.....",
     "....owwssssokkkkksssssokkkosssswooowwwwwwo.....",
     ".....owwssowkkkkksssssokkosssswwwwwwwwwowo.....",
-    "......owwwowwkkkkssssssooowssswwwwwwwwowo......",
+    "......owwwowwkkkkssssssooowssswwrrwwwwowo......",
     ".......ooowwwkkkksswwssssoowwwwwwwwwwwwwo......",
     ".........owwwwkkkwwwwwsssssoowwwwwwwwwwo.......",
     ".........owwwwkkwwwwwwwwwssssoowwoooooo........",
@@ -44,7 +46,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     ".......owwwwwwkkwwwwwwwwwwwwwwwwwwo............",
     "......owwwwwwwwwwwwwwwwwwwwwwwwwwwo............",
     ".....owwwwwwwwwwwwwoooowwwwwwwwwwwoo...........",
-    "....owwwwwwwwwooooo...ooo.owwwwwwoggo..........",
+    "....owwwwwwwwwooooo...ooooowwwwwwoggo..........",
     "....owwwwoooooggggo......oowwwwwwoggo..........",
     "....owwwo....ogggggo......owwwwwwogggo.........",
     ".....ooo......oggggo......owwwwwogggggo........",
@@ -71,7 +73,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     "...owwwssssookkkkksoookkkkkossssooowwwwwwo.....",
     "....owwssssokkkkksssssokkkosssswooowwwwwwo.....",
     ".....owwssowkkkkksssssokkosssswwwwwwwwwowo.....",
-    "......owwwowwkkkkssssssooowssswwwwwwwwowo......",
+    "......owwwowwkkkkssssssooowssswwrrwwwwowo......",
     ".......ooowwwkkkksswwssssoowwwwwwwwwwwwwo......",
     ".........owwwwkkkwwwwwsssssoowwwwwwwwwwo.......",
     ".........owwwwkkwwwwwwwwwssssoowwoooooo........",
@@ -101,7 +103,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     "............okkkkkkossssoowwwwwwoossokko.......",
     "............okkkkkkossssoowwwwwwoosssoo........",
     ".............okkkkosssswwwwwwwwwwwwsso.........",
-    ".............okkkkossswwwwwwwwowwwwwwo.........",
+    ".............okkkkossswrrwwwwwowwwrrwo.........",
     "..............okkoswwwwwwwwwwowowwwwo..........",
     "..............ooooowwwwwwwwwwwwwwwwo...........",
     "...................oowwwwwwwwwwwwoo............",
@@ -152,7 +154,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     "osssswwwwoowwwwwwwowooooooowwwwwwwwwwwsssosssso",
     "osswwwwwwwwowwwwwwoowwwwwwwoowwwwwwwwwsssokkkso",
     "osswwwwwwwwwowwwwoowwwwwwwwwwowwoowwowsssokkko.",
-    "osswwwwwwwwwowwwwwwowwwwwwwwwwowwowwwoossoooo..",
+    "osswwwwwwwwwowwwwwwowwwwwwwwwworrowwwoossoooo..",
     "osswwwwwwwwwwowwwwwwowwowwwwwwowwwwwwwwso......",
     ".osswwwwwwwwwowwwwwwooooowwwwwoooooooooo.......",
     "..ooooooooooo.ooooooo....ooooo.................",
@@ -182,7 +184,7 @@ export const DOG_ART: Record<CatPose, string[]> = {
     "....owwkkkkwwwwwssssokkkkossssswwwwwwwssoko....",
     "....owwkkkkwwwwwwwwwokkkkossswwwwwwwwwwwoo.....",
     "....owwwkkkkwwwwwwwwwokkoswwwooowwwwwoowo......",
-    "...owwwwwkkkwwwwwwwwwwooowwwwwwwwwwwwwwwo......",
+    "...owwwwwkkkwwwwwwwwwwooowwrrwwwwwwwwwrro......",
     "...owwwwwwwkoowwwwwwwwwwowwwwwwwwwwowwwo.......",
     "...owwwwwwwoggoowwwowwwwwoowwwwwwwowowwo.......",
     "..owwwwwwoogggggoooowwwwwogoowwwwwwwwoo........",
@@ -213,6 +215,217 @@ export const DOG_ZZZ: string[] = [
   "....oooo.",
 ];
 export const DOG_ZZZ_SPOT = { x: 38, y: 5, w: 9, h: 12 };
+
+// ===== 立耳小狗（使用者畫的第二隻狗）：格子 47×34，一格 6/11 點，面向右 =====
+
+/** 跟花花畫在一樣大的畫布上，左右裁的範圍一樣（腳底中間對齊），所以吃飯對碗的位置一樣；頂端多一列（耳朵比較高） */
+export const PRICK_DOG_W = 47 * DOG_CELL;
+export const PRICK_DOG_H = 34 * DOG_CELL;
+
+/**
+ * 使用者畫的立耳、捲尾巴小狗（原稿朝左，這裡左右翻成朝右；原稿 scripts/pixel-house/source/dog2-sheet.png）。
+ * 字母跟 DOG_ART 一樣：o 外框（眼睛、耳朵外框也是）｜w 白毛｜s 灰褐色的毛｜g 遠的腳｜i 眼睛反光｜r 腮紅
+ * 改的地方：走路頭後面、走路前腳、睡覺耳朵各補了外框缺口；吃飯那張補了腮紅（其他四張原稿就有）。
+ */
+export const PRICK_DOG_ART: Record<CatPose, string[]> = {
+  "walk-a": [
+    "...............................................",
+    ".........................oo...........oo.......",
+    "........................ossoo........oso.......",
+    "........................oswsso......osso.......",
+    "........................oswwsso....ossso.......",
+    "........................oswwwssoooosssso.......",
+    "........................oswwwssssssoosso.......",
+    "........................oswssssssssssoso.......",
+    "........oooo............ossssssssssssso........",
+    "......oowwwwoo.........oosssssssssssssso.......",
+    ".....owwwwwo..........osssssssssssssssso.......",
+    "....owwwwwwo..........osssssssswwwwssssso......",
+    "...owwwwwso..........osssssssswwwwwwwsswo......",
+    "...owwwwsso..........osssssssswwwwwwwsswo......",
+    "...owwwwsso..oooooo..ossssssswwwooiwwwwwo......",
+    "...owwwwsssoossssssooossssswwwwwooowwwwwwo.....",
+    "....owwwwssossssssssssssswwwwwwwooowwwwwwo.....",
+    ".....owwwwossssssssssssssowwwwwrrwwwwwwowo.....",
+    "......owwwossssssssssssssowwwwwwwwwwwworo......",
+    ".......ooosssssssssssssssoowwwwwwwwwwwwwo......",
+    ".........owwsssssssssswwwwwoowwwwwwwwwwo.......",
+    ".........owwwwsssssswwwwwwwwwoowwoooooo........",
+    ".........owwwwwwwwwwwwwwwwwwwwwwwwo............",
+    "........oowwwwwwwwwwwwwwwwwwwwwwwwo............",
+    ".......owwwwwwwwwwwwwwwwwwwwwwwwwwo............",
+    "......owwwwwwwwwwwwwwwwwwwwwwwwwwwo............",
+    ".....owwwwwwwwwwwwwoooowwwwwwwwwwwoo...........",
+    "....owwwwwwwwwooooo...ooooowwwwwwoggo..........",
+    "....owwwwoooooggggo......oowwwwwwoggo..........",
+    "....owwwo....ogggggo......owwwwwwogggo.........",
+    ".....ooo......oggggo......owwwwwogggggo........",
+    "...............ogggo......owwwwoooggggo........",
+    "................oooo......owwwwwo.oooo.........",
+    "..........................ooooooo..............",
+  ],
+  "walk-b": [
+    "...............................................",
+    "...............................................",
+    ".........................oo...........oo.......",
+    "........................ossoo........oso.......",
+    "........................oswsso......osso.......",
+    "........................oswwsso....ossso.......",
+    "........................oswwwssoooosssso.......",
+    ".........o..............oswwwssssssoosso.......",
+    "........o...............oswssssssssssoso.......",
+    "......oowo..............ossssssssssssso........",
+    ".....owwwo.............oosssssssssssssso.......",
+    "....oowwwo............osssssssssssssssso.......",
+    "....owwwwo............osssssssswwwwssssso......",
+    "...oowwwso...........osssssssswwwwwwwsswo......",
+    "...owwwwsso..........osssssssswwwwwwwsswo......",
+    "...owwwwsso..oooooo..ossssssswwwooiwwwwwo......",
+    "...owwwwsssoossssssooossssswwwwwooowwwwwwo.....",
+    "....owwwwssossssssssssssswwwwwwwooowwwwwwo.....",
+    ".....owwwwossssssssssssssowwwwwrrwwwwwwowo.....",
+    "......owwwossssssssssssssowwwwwwwwwwwworo......",
+    ".......ooosssssssssssssssoowwwwwwwwwwwwwo......",
+    ".........owwsssssssssswwwwwoowwwwwwwwwwo.......",
+    ".........owwwwsssssswwwwwwwwwoowwoooooo........",
+    ".........owwwwwwwwwwwwwwwwwwwwwwwwo............",
+    "........oowwwwwwwwwwwwwwwwwwwwwwwwo............",
+    ".......owwwwwwwwwwwwwwwwwwwwwwwwwwoo...........",
+    "......oggowwwwwwwwwwwwwwwwwwwwwwwwwo...........",
+    ".....oggggowwwwwwwwoooowwwwwwwwwwwwo...........",
+    "....ogggggowwwwwwwo...ooowwwwwwwwwwwo..........",
+    "....oggggooowwwwwwo......ooooowwwwwwo..........",
+    "....ogggo...owwwwwwo......ogggowwwwwwoo........",
+    ".....ooo....owwwwwwo......ogggoowwwwwwo........",
+    ".............owwwwwo......oggggoowwwwwo........",
+    "..............ooooo.......oooooo.ooooo.........",
+  ],
+  "sit": [
+    "...................oo............ooo...........",
+    "..................ossoo.........ossso..........",
+    "..................oswsso.......osswso..........",
+    "..................oswwssooooooosswwso..........",
+    "..................oswwwssssssssswwwso..........",
+    "..................oswwwsssssssssswwso..........",
+    "..................oswssssssssssssswso..........",
+    "..................ossssssssssssssssso..........",
+    "..................osssswwwwssssswwsoo..........",
+    "..................ossswwwwwwssswwwwo...........",
+    "...................osswwoiwwwswwoiwso..........",
+    "...................osswwoowwwwwwoowso..........",
+    "...................osswwoowwwwwwoowwso.........",
+    "..................ossswrrwwwwwwwwrrwwo.........",
+    "..................ossswwwwwwwwowwwwwwo.........",
+    ".................oswwwwwwwwwworowwwwo..........",
+    ".................oowwwwwwwwwwwwwwwwo...........",
+    "...................oowwwwwwwwwwwwoo............",
+    "...........oooo......oowwwwwwwwwo..............",
+    ".........oowwo.....ooswwwwwwwwwwwo.............",
+    ".........owwwo....ossswwwwwwwwwwwo.............",
+    ".........owwso...ossssswwwwwwwwwwo.............",
+    "........oowwso..ossssssswwwwwwwwwwo............",
+    "........owwwssoossssssssswwwwwwwwwo............",
+    "........owwwssossssssssswwwwwwwowo.............",
+    "........owwwwsosssssssswwwwwwwowwo.............",
+    "........owwwwossssssswwwwwwowowwwo.............",
+    "........owwwwossswwwwwwwwwwooowwwwo............",
+    ".........owwwowwwwwwwwwwwwwoggwwwwo............",
+    "..........oowowwwwwwwwwwwwwoggwwwwo............",
+    "............oowwwwwwwwwowwwwogwwwwo............",
+    "..............owwwwwwwwowwwwwowwwwo............",
+    "...............oooooooooowwwwowwwo.............",
+    ".........................oooo.ooo..............",
+  ],
+  "sleep": [
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "..............................oo...............",
+    ".............................osso..............",
+    "...............ooooooooooooo.oswso.............",
+    ".............oosssssssssssssooswwso............",
+    "..........ooossssssssssssssssoswwso............",
+    "........oosssssssssssssssssssoswssso...........",
+    ".......osssssssssssssssssssssssssssso..........",
+    "......osssssssssssssssssssssssssssssso.........",
+    ".....ossssssssssssssssssssssssssssssssoo.......",
+    "....osswwwwwwwwwwwsssssssssssssssssssssso......",
+    "...ossswwwwwwwwwwwwwwwwwsssssssssssssssssoo....",
+    "...osswwwwwwwwoowwwwwwwwwsssssssssssssssossoo..",
+    "..oosswwwwwwwwwwowwwwwwwwsssssssssssssssosssso.",
+    ".ossowwwwwwwwwwwwowwwwwwwwsswwwwwwsssssssowwsso",
+    "osssowwwwwwwwwwwwwowwwwwwwwwwowwwwsssssssowwwso",
+    "ossswoooowwwwwwwwwowwwwwwwwwrroowwsswwsssoooooo",
+    "ossswwwwwoowwwwwwwowooooooowwwwwwwwwwwssso.....",
+    "osswwwwwwwwowwwwwwoowwwwwwwoowwwwwwwwwssso.....",
+    "osswwwwwwwwwowwwwoowwwwwwwwwwowwwwwwowssso.....",
+    "osswwwwwwwwwowwwwwwowwwwwwwwwwowwwwwwoosso.....",
+    "osswwwwwwwwwwowwwwwwowwowwwwwwowwwwwwrrso......",
+    ".osswwwwwwwwwowwwwwwooooowwwwwowwwwwwwwo.......",
+    "..ooooooooooo.ooooooo....oooooooooooooo........",
+  ],
+  "eat": [
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    "...............................................",
+    ".......oooo....................................",
+    ".....oowwwwoo..................................",
+    "....owwwwwo....................................",
+    "...owwwwsso............oooo....................",
+    "..owwwssso............osssso........oooo.......",
+    ".owwwwsso.............oswwssoo.....ossso.......",
+    ".owwwwsso.............oswwwsssooooosssso.......",
+    ".owwwwssso.....oooooo.oswwsssssssssossso.......",
+    ".owwwwssso..ooossssssossssssssssssssosso.......",
+    ".owwwwsssooosssssssssssssssssssssssssoso.......",
+    ".owwwwwsssossssssssssssssssssssssssssso........",
+    "..owwwwwoossssssssssssssssssssssssssssso.......",
+    "...oowwossssssssssssssssssssssssssssssso.......",
+    ".....oosssssssssssssssssssssssssssssssso.......",
+    ".....osssssssssssssssssssssssssssssssssso......",
+    ".....osssssssssssssssssssssssssssssssssso......",
+    ".....osssswwwssssssssssssssssswwwsssswsso......",
+    "....owsswwwwwwsssssssssssssswwwwwwssswwso......",
+    "....owwwwwwwwwwwsssssssssswwwwwwwwsswwwwo......",
+    "....owwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwo......",
+    "....owwwwwwwwwwwwwwwwwwwwwwwwooowwwwwoowo......",
+    "...owwwwwwwwwwwwwwwwwwooowwwrrwwwwwwwwrro......",
+    "...owwwwwwwwoowwwwwwwwwwowwwwwwwwwwowwwo.......",
+    "...owwwwwwwoggoowwwowwwwwoowwwwwwwowowwo.......",
+    "..owwwwwwoogggggoooowwwwwogoowwwwwwwwoo........",
+    "..owwwwwo.oggggo...owwwwwogggoooooooo..........",
+    "..owwwwo..ogggo....owwwwwogggo.................",
+    "..owwwoo..oggggo...owwwwwwogggo................",
+    "..owwwo....ooooo....owwwwwoooo.................",
+    "...ooo..............ooooooo....................",
+  ],
+};
+
+/** 立耳小狗睡覺的 zZ（三個 Z，原稿左上角），位置算法跟 DOG_ZZZ 一樣 */
+export const PRICK_DOG_ZZZ: string[] = [
+  ".....oooo",
+  ".......o.",
+  "......o..",
+  "oooo.oooo",
+  "..o......",
+  ".o.......",
+  "oooo.....",
+  ".........",
+  "....oooo.",
+  "......o..",
+  ".....o...",
+  "....oooo.",
+];
+export const PRICK_DOG_ZZZ_SPOT = { x: 38, y: 6, w: 9, h: 12 };
 
 // ===== 雪貂：照使用者給的參考圖縮成像素圖（56×34 格，畫成 28×17 個房間格子：比房間細一倍） =====
 
@@ -782,9 +995,34 @@ export interface WalkerZzz {
   spot: { x: number; y: number; w: number; h: number };
 }
 
-/** 會在家裡走的：這種動物的圖和大小；有 zzz 的睡覺時頭上會冒 zZ */
-export function walkerArt(species: PetSpecies): { art: Record<CatPose, string[]>; w: number; h: number; zzz?: WalkerZzz } {
-  if (species === "dog") return { art: DOG_ART, w: DOG_W, h: DOG_H, zzz: { rows: DOG_ZZZ, spot: DOG_ZZZ_SPOT } };
+/** 會在家裡走的動物，一種畫法：圖、畫面上的大小、睡覺的 zZ（雪貂沒有） */
+export interface WalkerArt {
+  art: Record<CatPose, string[]>;
+  w: number;
+  h: number;
+  zzz?: WalkerZzz;
+}
+
+const FLOPPY_DOG = { w: DOG_W, h: DOG_H, zzz: { rows: DOG_ZZZ, spot: DOG_ZZZ_SPOT } };
+const PRICK_DOG = { w: PRICK_DOG_W, h: PRICK_DOG_H, zzz: { rows: PRICK_DOG_ZZZ, spot: PRICK_DOG_ZZZ_SPOT } };
+
+/**
+ * 狗的花色不是垂耳那套（DOG_ART）的，在這裡寫用哪套圖：
+ * 立耳那套只換顏色（灰灰、柴柴），或是從兩套改花紋的品種（dogBreedArt.ts，scripts/pixel-house/dog-breeds.py 產生）
+ */
+export const DOG_ART_BY_COLOR: Record<string, WalkerArt> = {
+  husky: { art: PRICK_DOG_ART, ...PRICK_DOG },
+  redShiba: { art: PRICK_DOG_ART, ...PRICK_DOG },
+  blackShiba: { art: BLACK_SHIBA_DOG_ART, ...PRICK_DOG },
+  beagle: { art: BEAGLE_DOG_ART, ...FLOPPY_DOG },
+  pug: { art: PUG_DOG_ART, ...FLOPPY_DOG },
+  // 腳短了兩格，圖上面空兩列，大小還是跟立耳那套一樣
+  corgi: { art: CORGI_DOG_ART, ...PRICK_DOG },
+};
+
+/** 會在家裡走的：這種動物（狗還要看花色）的圖和大小；有 zzz 的睡覺時頭上會冒 zZ */
+export function walkerArt(species: PetSpecies, color?: string): WalkerArt {
+  if (species === "dog") return (color && DOG_ART_BY_COLOR[color]) || { art: DOG_ART, ...FLOPPY_DOG };
   if (species === "ferret") return { art: FERRET_ART, w: FERRET_W, h: FERRET_H };
   return { art: CAT_ART, w: CAT_W, h: CAT_H, zzz: { rows: CAT_ZZZ, spot: CAT_ZZZ_SPOT } };
 }
