@@ -1,8 +1,9 @@
-// 診斷報告裡的「環境」「API 設定」「上次執行留下的錯誤」三段。
+// 診斷報告裡的「環境」「API 設定」「主頁」「上次執行留下的錯誤」四段。
 // 放在這裡而不是 debugLog.ts：那個檔要保持不認識 store，很早就能載入。
 import { isNativeApp } from "@/native/platform";
 import { readWebVersion } from "@/native/webVersion";
 import { redactSecrets, registerDebugReportSection, type DebugReportSection } from "./debugLog";
+import { homeDiagnosticLines } from "./homeDiagnostics";
 import { getRuntimeDiagnostics } from "./runtimeDiagnostics";
 
 /** 只留主機：端點的路徑或參數裡可能夾著金鑰 */
@@ -65,6 +66,14 @@ async function apiSection(): Promise<DebugReportSection> {
   return { title: "API 設定", lines };
 }
 
+/** 主頁空白、組件不見時看這段 */
+async function homeSection(): Promise<DebugReportSection> {
+  const { loadPixelHouseState } = await import("@/components/pixelHouse/houseState");
+  const lines = await homeDiagnosticLines();
+  if (loadPixelHouseState().homeStyle === "pixel-house") lines.unshift("主頁樣式：像素小屋（下面是用畫布主頁時留下的）");
+  return { title: "主頁", lines };
+}
+
 function previousRunSection(): DebugReportSection | null {
   const entries = getRuntimeDiagnostics()
     .filter((entry) => entry.kind === "error" || entry.kind === "reload")
@@ -88,5 +97,6 @@ export function registerDefaultDebugReportSections(): void {
   registered = true;
   registerDebugReportSection(environmentSection);
   registerDebugReportSection(apiSection);
+  registerDebugReportSection(homeSection);
   registerDebugReportSection(previousRunSection);
 }

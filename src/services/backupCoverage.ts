@@ -91,6 +91,7 @@ export const LOCAL_STORAGE_SKIPPED_KEYS: Record<string, string> = {
   phone_missed_calls: "一小時內有效的未接來電計數",
   "ai-indicator-dock": "浮動按鈕的位置，依螢幕大小而定",
   "phone-call-widget-position": "通話列的位置，依螢幕大小而定",
+  "aguaphone:home-snapshots": "診斷報告用的主頁狀況，只跟這台裝置有關",
 };
 
 /** localStorage 裡不進備份的 key 前綴 */

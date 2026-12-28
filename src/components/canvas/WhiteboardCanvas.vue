@@ -11,6 +11,7 @@ import type { WidgetType } from "@/types";
 import { widgetComponents } from "@/components/widgets/widgetComponents";
 import { useTimeTheme } from "@/composables/useTimeTheme";
 import { useCanvasStore, useThemeStore } from "@/stores";
+import { trackHomeScreen } from "@/utils/homeDiagnostics";
 import {
     AlignCenter,
     Check,
@@ -24,7 +25,7 @@ import {
     SquareDashedMousePointer,
     Upload,
 } from "lucide-vue-next";
-import { computed, onMounted, onUnmounted, ref, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watchEffect } from "vue";
 
 const canvasStore = useCanvasStore();
 const themeStore = useThemeStore();
@@ -1004,6 +1005,32 @@ const scrollProgress = computed(() => {
 // ===== 生命週期 =====
 // 全局指標監聽改為在 onPointerDown 時才綁定（見 bindCanvasPointerListeners）
 
+// 診斷報告的「主頁」段落：離開主頁、切到背景時記下組件和圖片的狀況（查主頁空白用）
+const viewportRef = ref<HTMLElement | null>(null);
+let stopTrackingHome: (() => void) | null = null;
+
+onMounted(() => {
+  if (!viewportRef.value) return;
+  stopTrackingHome = trackHomeScreen(viewportRef.value, () => ({
+    loaded: canvasStore.isLoaded,
+    widgets: canvasStore.widgets.map((w) => ({
+      id: w.id,
+      type: w.type,
+      label: w.data?.label,
+      hiddenByTheme: !!w.data?.hiddenByTheme,
+    })),
+    scale: canvasStore.canvasScale,
+    scrollX: canvasStore.scrollX,
+    canvasWidth: canvasStore.canvasWidth,
+    gridRows: canvasStore.getVisibleGridRows(),
+    wallpaper: themeStore.wallpaperStyle,
+    nightMode: themeStore.nightMode,
+  }));
+});
+
+// 要在拿掉之前量，onUnmounted 時頁面上已經沒有了
+onBeforeUnmount(() => stopTrackingHome?.());
+
 onUnmounted(() => {
   stopAnimation();
   flushDragScrollX();
@@ -1017,6 +1044,7 @@ onUnmounted(() => {
 
 <template>
   <div
+    ref="viewportRef"
     class="whiteboard-viewport"
     :class="{ 'is-scrolling': isDraggingActive || isMomentumAnimating }"
     :style="viewportStyle"
