@@ -573,6 +573,11 @@ export function useHouseCat(
   /** 沒趕上：照訓練度決定牠自己去貓砂盆還是上在地上 */
   function endUrge() {
     urgeTimer = null;
+    // 還抱在手上：等放下來再說
+    if (mode.value === "held") {
+      urgeTimer = setTimeout(() => endUrge(), 1500);
+      return;
+    }
     urge.value = picked.value = false;
     const c = cat.value;
     if (!c) return;

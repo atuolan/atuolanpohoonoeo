@@ -98,22 +98,19 @@ export function cut(art: Grid, inside: (x: number, y: number) => boolean, keep?:
   return out;
 }
 
-/** 補外框：空白的格子上下左右有毛就畫外框 */
+/** 補外框：空白的格子上下左右有毛就畫外框（從有毛的格子往外找，空白的一大片直接跳過） */
 export function outline(g: Grid, c = O) {
   const { w, h, d } = g;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (d[i]) continue;
-      if (
-        (x > 0 && d[i - 1] && d[i - 1] !== 1) ||
-        (x < w - 1 && d[i + 1] && d[i + 1] !== 1) ||
-        (y > 0 && d[i - w] && d[i - w] !== 1) ||
-        (y < h - 1 && d[i + w] && d[i + w] !== 1)
-      )
-        d[i] = 1;
+  const n = w * h;
+  for (let y = 0, i = 0; y < h; y++)
+    for (let x = 0; x < w; x++, i++) {
+      if (d[i] < 2) continue;
+      if (x > 0 && !d[i - 1]) d[i - 1] = 1;
+      if (x < w - 1 && !d[i + 1]) d[i + 1] = 1;
+      if (y > 0 && !d[i - w]) d[i - w] = 1;
+      if (y < h - 1 && !d[i + w]) d[i + w] = 1;
     }
-  for (let i = 0; i < d.length; i++) if (d[i] === 1) d[i] = c;
+  for (let i = 0; i < n; i++) if (d[i] === 1) d[i] = c;
 }
 
 /**
@@ -122,6 +119,9 @@ export function outline(g: Grid, c = O) {
  */
 let seen = new Uint8Array(0);
 let stack = new Int32Array(0);
+/** seen 的記號：看過了、一定通到外面 */
+const SEEN = 1;
+const OUTSIDE = 2;
 export function fillHoles(g: Grid, max: number, c: number) {
   const { w, h, d } = g;
   const n = w * h;
@@ -130,25 +130,34 @@ export function fillHoles(g: Grid, max: number, c: number) {
     stack = new Int32Array(n);
   }
   seen.fill(0);
-  let end = 0;
-  const push = (i: number) => {
-    if (d[i] || seen[i]) return;
-    seen[i] = 1;
-    stack[end++] = i;
-  };
+  // 從四邊往裡面走到碰到毛為止：這些一定是外面，不用一格一格擴散
+  for (let y = 0; y < h; y++) {
+    const from = y * w;
+    const to = from + w - 1;
+    for (let i = from; i <= to && !d[i]; i++) seen[i] = OUTSIDE;
+    for (let i = to; i >= from && !d[i]; i--) seen[i] = OUTSIDE;
+  }
+  for (let x = 0; x < w; x++) {
+    for (let i = x; i < n && !d[i]; i += w) seen[i] = OUTSIDE;
+    for (let i = n - w + x; i >= 0 && !d[i]; i -= w) seen[i] = OUTSIDE;
+  }
   for (let start = 0; start < n; start++) {
     if (d[start] || seen[start]) continue;
-    end = 0;
-    push(start);
+    let end = 1;
     let open = false;
+    stack[0] = start;
+    seen[start] = SEEN;
+    // 還沒看過的一定不在最外圈，四邊都有鄰居
     for (let top = 0; top < end; top++) {
-      const i = stack[top];
-      const x = i % w;
-      if (x > 0) push(i - 1);
-      if (x < w - 1) push(i + 1);
-      if (i >= w) push(i - w);
-      if (i < n - w) push(i + w);
-      if (x === 0 || x === w - 1 || i < w || i >= n - w) open = true;
+      for (let k = 0; k < 4; k++) {
+        const i = stack[top] + (k === 0 ? -1 : k === 1 ? 1 : k === 2 ? -w : w);
+        if (d[i]) continue;
+        if (seen[i] === OUTSIDE) open = true;
+        else if (!seen[i]) {
+          seen[i] = SEEN;
+          stack[end++] = i;
+        }
+      }
     }
     if (!open && end <= max) for (let k = 0; k < end; k++) d[stack[k]] = c;
   }
