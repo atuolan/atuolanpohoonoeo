@@ -308,11 +308,16 @@ function depthLines(room: RoomId, me?: object): number[] {
   return lines;
 }
 
-function layersOf(room: RoomId): { name: string; box: Box }[] {
-  const layout = layouts[room];
-  if (!layout) return [];
-  return layout.layers.map((name) => ({ name, box: layout[name] as Box }));
-}
+/** 牆和地板。要用 computed 記住同一份：每次給新的陣列，滑動時四間房的家具會每一格都重算一遍 */
+const roomLayers = computed(
+  () =>
+    Object.fromEntries(
+      STRIP_ROOMS.map((room) => {
+        const layout = layouts[room];
+        return [room, layout ? layout.layers.map((name) => ({ name, box: layout[name] as Box })) : []];
+      }),
+    ) as Record<RoomId, { name: string; box: Box }[]>,
+);
 
 // ===== 尺寸：房間高度撐滿畫面 =====
 const root = ref<HTMLElement | null>(null);
@@ -1577,7 +1582,7 @@ const mePos = computed(() => {
 
 // 用位移（transform）移動：不用每一格重新排版，交給顯示晶片處理，比改 left/top 省電
 const meStyle = computed(() => ({
-  transform: `translate3d(${u(mePos.value.x)}px, ${u(mePos.value.y)}px, 0)`,
+  transform: `translate(${u(mePos.value.x)}px, ${u(mePos.value.y)}px)`,
   transition: lying.value ? "none" : `transform ${life.moveMs.value}ms linear`,
 }));
 
@@ -2400,7 +2405,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :scale="s"
           :win="win"
           :scene="scene"
-          :pan="panOf(room, viewCenter)"
+          :pan="Math.round(panOf(room, viewCenter))"
           :lively="windowLively(room)"
           @flyer="onFlyer(room, $event)"
         />
@@ -2408,7 +2413,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :room="room"
           :asset="ASSET"
           :scale="s"
-          :layers="layersOf(room)"
+          :layers="roomLayers[room]"
           :items="roomItems[room]"
           :edit-mode="editMode"
           :dragging="dragging"
@@ -2785,7 +2790,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <!-- 他在哪、在做什麼：在房間列下面；他不在畫面上時點了滑過去。待辦打開時藏起來（會蓋到面板，待辦裡也有寫） -->
         <button v-show="!menuOpen" class="ph-hint" aria-live="polite" @click="hintTap">{{ hint }}</button>
         <!-- 選單打開時藏起來（右下的圓按鈕會蓋到面板） -->
-        <HouseDock v-show="!menuOpen" :open="state.dockOpen" :apps="state.dockApps" :badges="badges" @toggle="toggleDock" @pick="emit('navigate', $event)" @house="openSheet('house')" @all="openSheet('apps')" />
+        <!-- v-show 放在外面這層：直接放在元件上，畫面每動一下它都會重算 -->
+        <div v-show="!menuOpen" class="ph-dock-wrap"><HouseDock :open="state.dockOpen" :apps="state.dockApps" :badges="badges" @toggle="toggleDock" @pick="emit('navigate', $event)" @house="openSheet('house')" @all="openSheet('apps')" /></div>
       </template>
 
       <!-- 大門：商店還是外送 -->
@@ -2941,11 +2947,11 @@ function labelStyle(room: RoomId, it: RenderItem) {
 }
 
 /* ===== 他 ===== */
+/* 站著的時候不用 will-change：走路的 transition 會自己變成圖層 */
 .ph-me {
   position: absolute;
   left: 0;
   top: 0;
-  will-change: transform;
   width: 0;
   height: 0;
 }
@@ -3355,6 +3361,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
   position: absolute;
   opacity: 0;
   animation: ph-bath-bubble 2.8s steps(14) infinite;
+}
+
+.ph-dock-wrap {
+  display: contents;
 }
 
 /* ===== 隔牆、光線 ===== */

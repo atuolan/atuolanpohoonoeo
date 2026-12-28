@@ -1,14 +1,13 @@
 <script setup lang="ts">
 /**
- * 窗戶後面的風景：墊在窗框（玻璃是空的）後面的一張小畫布。
+ * 窗戶後面的風景：墊在窗框（玻璃是空的）後面。
  * 平常不動；滑動房間時三層各自換位置；偶爾有小鳥飛過（晚上是流星），貓會跟著看。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, shallowRef, watch } from "vue";
 import type { RoomId, Scene } from "./houseData";
 import { LAYER } from "./houseDepth";
 import type { ItemBox } from "./houseLogic";
-import { loadImage } from "./roomShade";
-import { drawView, glassOf, viewOffsets, type Flyer } from "./roomView";
+import { flyerCells, glassOf, viewOffsets, viewPos, type Flyer } from "./roomView";
 
 const props = defineProps<{
   room: RoomId;
@@ -23,30 +22,19 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: "flyer", at: { x: number; y: number; kind: Flyer["kind"] }): void }>();
 
-const canvas = ref<HTMLCanvasElement | null>(null);
 const glass = computed(() => glassOf(props.room, props.win));
 /** 雲每次打開在不一樣的地方 */
 const drift = Math.floor(Date.now() / 30_000) % 160;
-const offsets = computed(() => viewOffsets(props.room, props.pan, drift));
-let flyer: Flyer | null = null;
-let im: HTMLImageElement | null = null;
-let dead = false;
-
-function draw() {
-  if (canvas.value && im) drawView(canvas.value, im, props.room, offsets.value, flyer, props.scene);
-}
-async function load() {
-  const got = await loadImage(`${props.asset}view/${props.scene}.png`);
-  if (dead) return;
-  im = got;
-  draw();
-}
-onMounted(() => {
-  watch(() => props.scene, () => void load(), { immediate: true });
-  watch(() => offsets.value.join(), draw, { flush: "post" });
-  watch(() => `${glass.value.w},${glass.value.h}`, draw, { flush: "post" });
-  watch(() => props.lively, plan, { immediate: true });
+/** 天空＋遠山、近處的小鎮：小鳥夾在中間（從小鎮後面飛過去） */
+const layers = computed(() => {
+  const at = viewOffsets(props.room, props.pan, drift);
+  const url = `url("${props.asset}view/${props.scene}.png")`;
+  const pos = (i: number) => viewPos(props.room, at, i);
+  return { back: { backgroundImage: `${url}, ${url}`, backgroundPosition: `${pos(1)}, ${pos(0)}` }, front: { backgroundImage: url, backgroundPosition: pos(2) } };
 });
+const flyer = shallowRef<Flyer | null>(null);
+const cells = computed(() => (flyer.value ? flyerCells(flyer.value, props.scene) : []));
+let dead = false;
 
 // ===== 小鳥、流星 =====
 
@@ -55,10 +43,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 function plan() {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (flyer) {
-    flyer = null;
-    draw();
-  }
+  flyer.value = null;
   if (props.lively) timer = setTimeout(fly, 22_000 + Math.random() * 50_000);
 }
 function fly() {
@@ -73,16 +58,17 @@ function fly() {
       plan();
       return;
     }
-    flyer =
+    const f: Flyer =
       kind === "star"
         ? { kind, x: x0 + dir * (g.w * 0.3 + n * 2.6), y: y + n * 1.2, dir, n }
         : { kind, x: x0 + dir * n * 1.5, y: y + Math.round(Math.sin(n / 3) * 1.6), dir, n };
-    draw();
-    if (n % 6 === 0) emit("flyer", { x: g.x + Math.min(Math.max(flyer.x, 0), g.w), y: g.y + flyer.y, kind });
+    flyer.value = f;
+    if (n % 6 === 0) emit("flyer", { x: g.x + Math.min(Math.max(f.x, 0), g.w), y: g.y + f.y, kind });
     timer = setTimeout(() => go(n + 1), kind === "star" ? 50 : 95);
   };
   go(0);
 }
+onMounted(() => watch(() => props.lively, plan, { immediate: true }));
 onUnmounted(() => {
   dead = true;
   if (timer) clearTimeout(timer);
@@ -91,14 +77,13 @@ defineExpose({ fly });
 </script>
 
 <template>
-  <canvas
-    ref="canvas"
-    class="hw"
-    :width="glass.w"
-    :height="glass.h"
-    :style="{ transform: `translate(${glass.x * scale}px, ${glass.y * scale}px) scale(${scale})`, zIndex: LAYER.wall }"
-    aria-hidden="true"
-  ></canvas>
+  <div class="hw" :style="{ width: `${glass.w}px`, height: `${glass.h}px`, transform: `translate(${glass.x * scale}px, ${glass.y * scale}px) scale(${scale})`, zIndex: LAYER.wall }" aria-hidden="true">
+    <div class="hw-view" :style="layers.back"></div>
+    <svg v-if="flyer" class="hw-view" :viewBox="`0 0 ${glass.w} ${glass.h}`" shape-rendering="crispEdges">
+      <rect v-for="(c, i) in cells" :key="i" :x="c.x" :y="c.y" width="1" height="1" :fill="c.color" />
+    </svg>
+    <div class="hw-view" :style="layers.front"></div>
+  </div>
 </template>
 
 <style scoped>
@@ -106,9 +91,16 @@ defineExpose({ fly });
   position: absolute;
   left: 0;
   top: 0;
+  overflow: hidden;
   transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.hw-view {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat-x;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
-  pointer-events: none;
 }
 </style>

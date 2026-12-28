@@ -10,7 +10,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { MAIL_ITEMS, NIGHT_ITEMS, SLEEP_ITEMS, type FurnitureAction, type RoomId, type Scene } from "./houseData";
 import { LAYER, zOf } from "./houseDepth";
 import type { PlacedItem } from "./houseSpots";
-import { drawFloorShade, drawWallShade } from "./roomShade";
+import { floorShade, wallShade } from "./roomShade";
 
 export interface RoomLayer {
   name: string;
@@ -68,8 +68,8 @@ function itemSrc(it: RoomItem): string {
 
 // ===== 影子 =====
 
-const wallShade = ref<HTMLCanvasElement | null>(null);
-const floorShade = ref<HTMLCanvasElement | null>(null);
+const wallSrc = ref("");
+const floorSrc = ref("");
 const floorTop = computed(() => props.layers.find((l) => l.name === "floor")?.box.y ?? 158);
 /** 地板的影子從牆腳上面幾格開始 */
 const SHADE_UP = 8;
@@ -80,15 +80,14 @@ const shadeKey = computed(() => `${props.scene}|${props.items.map((i) => `${i.id
 let drawn = 0;
 async function drawShade() {
   const n = ++drawn;
-  const wall = wallShade.value;
-  const floor = floorShade.value;
-  if (!wall || !floor || !props.items.length) return;
+  if (!props.items.length) return;
   const win = props.items.find((i) => i.id === "window");
-  drawFloorShade(floor, floorTop.value - SHADE_UP, standing.value, win ? { x: win.x, w: win.w } : null, props.scene, floorTop.value);
+  floorSrc.value = floorShade(floorTop.value - SHADE_UP, standing.value, win ? { x: win.x, w: win.w } : null, props.scene, floorTop.value);
   // 掛在牆上的、層板上的、靠牆站的家具都會在牆上落影子
   const back = props.items.filter((i) => i.zone !== "fixed" && i.id !== "garland" && i.y + i.h <= floorTop.value + 1 && !(i.on && props.items.some((o) => o.id === i.on && o.depth > floorTop.value + 1)));
   const list = back.map((it) => ({ it, src: itemSrc(it) }));
-  if (n === drawn) await drawWallShade(wall, list);
+  const src = await wallShade(floorTop.value, list);
+  if (n === drawn) wallSrc.value = src;
 }
 onMounted(() => watch(shadeKey, () => void drawShade(), { immediate: true, flush: "post" }));
 
@@ -153,8 +152,8 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
       draggable="false"
       :style="{ transform: place(layer.box.x, layer.box.y), width: `${layer.box.w}px`, height: `${layer.box.h}px` }"
     />
-    <canvas ref="wallShade" class="ph-px ph-shade" width="130" :height="floorTop" :style="{ transform: place(0, 0), zIndex: LAYER.wallShade }" aria-hidden="true"></canvas>
-    <canvas ref="floorShade" class="ph-px" width="130" :height="282 - floorTop + SHADE_UP" :style="{ transform: place(0, floorTop - SHADE_UP), zIndex: LAYER.floorShade }" aria-hidden="true"></canvas>
+    <img v-if="wallSrc" :src="wallSrc" class="ph-px ph-shade" alt="" draggable="false" :style="{ transform: place(0, 0), zIndex: LAYER.wallShade }" aria-hidden="true" />
+    <img v-if="floorSrc" :src="floorSrc" class="ph-px" alt="" draggable="false" :style="{ transform: place(0, floorTop - SHADE_UP), zIndex: LAYER.floorShade }" aria-hidden="true" />
     <img
       v-for="it in items"
       :key="it.id"

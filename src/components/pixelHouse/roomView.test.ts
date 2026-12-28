@@ -5,7 +5,7 @@ import { NIGHT_ITEMS, STRIP_ROOMS, type RoomId } from "./houseData";
 import { stackItems, type DepthItem } from "./houseLogic";
 import type { PlacedItem } from "./houseSpots";
 import { lampOn, lampsOf, lit } from "./roomLight";
-import { glassOf, panOf, VIEW_H, VIEW_W, viewOffsets } from "./roomView";
+import { flyerCells, glassOf, panOf, VIEW_H, VIEW_W, viewOffsets, viewPos } from "./roomView";
 
 const ROOT = resolve(__dirname, "../../../public/pixel-house");
 const size = (p: string) => {
@@ -47,6 +47,25 @@ describe("窗外的風景", () => {
     expect(shift[1]).toBeGreaterThan(shift[2]);
     expect(shift[2]).toBeGreaterThan(0);
     for (const r of STRIP_ROOMS) for (const p of [-130, -7, 0, 88, 130]) for (const o of viewOffsets(r, p, 900)) expect(o >= 0 && o < VIEW_W).toBe(true);
+  });
+
+  it("每扇窗戶都露出完整的一層，不會看到圖裡下面那一層", () => {
+    for (const r of STRIP_ROOMS) {
+      const h = glassOf(r, items(r).find((i) => i.id === "window")!).h;
+      for (const i of [0, 1, 2]) {
+        const top = -Number(viewPos(r, [0, 0, 0], i).split(" ")[1].replace("px", ""));
+        expect(top).toBeGreaterThanOrEqual(i * VIEW_H);
+        expect(top + h).toBeLessThanOrEqual((i + 1) * VIEW_H);
+      }
+    }
+  });
+
+  it("小鳥拍翅膀、流星拖尾巴，左右飛都會畫", () => {
+    const bird = (n: number, dir: 1 | -1) => flyerCells({ kind: "bird", x: 10, y: 8, dir, n }, "day");
+    expect(bird(0, 1).map((c) => `${c.x},${c.y}`)).not.toEqual(bird(1, 1).map((c) => `${c.x},${c.y}`));
+    expect(Math.min(...bird(0, 1).map((c) => c.x))).toBe(10);
+    expect(Math.max(...bird(0, -1).map((c) => c.x))).toBe(10);
+    expect(flyerCells({ kind: "star", x: 10, y: 8, dir: 1, n: 0 }, "night")).toHaveLength(7);
   });
 });
 

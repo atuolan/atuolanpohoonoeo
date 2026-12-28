@@ -22,6 +22,24 @@ python3 -I scripts/pixel-house/draw_rooms.py --preview <資料夾> kitchen   # �
 掛在牆上的要把 id 加進 `houseData.ts` 的 `WALL_ITEMS`；點了要打開 App 的加進 `FURNITURE_ACTIONS`。
 已經有的 id 不要改名（使用者搬過的位置、他做事時站哪，都是跟著 id 走）。
 
+### 窗外的風景、房間中間的隔牆
+
+`draw/view.py`：跟四間房一起畫，輸出 `public/pixel-house/view/`。
+
+- `day.png`、`dusk.png`、`night.png`：160×144，由上往下三層（天空、遠山、近處的小鎮），每層 160×48，左右要接得起來。滑動房間時三層各走各的速度（`roomView.ts` 的 `VIEW_FOLLOW`）
+- `post-1.png`～`post-3.png`：26×282，廚房｜客廳、客廳｜臥室、臥室｜浴室中間的隔牆，滑動時從最前面掠過
+- 窗戶的玻璃要是空的（透明），風景墊在後面；玻璃的位置在 `draw/common.py` 的 `glass_of` 和 `roomView.ts` 的 `glassOf`，兩邊要一起改
+- 他洗澡時拉上的浴簾是 `bath/items/curtain-closed.png`（款式：`skins/bath/curtain/<款式>-closed.png`），要跟沒拉的一樣大
+
+### 誰在前、誰在後
+
+程式照「腳踩在第幾列」排，不用在圖上處理（`src/components/pixelHouse/houseDepth.ts`）。畫家具時只要注意：圖的最下面一列就是它站的地方。
+
+- 佔地（走路要繞開的那塊）是 `housePath.ts` 的 `footOf`，新家具比較特別（中間空的、很薄的）要在那裡加
+- 可以跳上去、坐上去的地方在 `houseSpots.ts` 的 `SUPPORTS`
+- **房間的橫條裡不要放 `<canvas>`**（寵物除外）：瀏覽器會讓畫布自成一個圖層，疊在它上面的家具全部跟著被拆開。要畫的東西先轉成圖片（`roomShade.ts`）
+- 晚上的燈在 `roomLight.ts` 的 `lampsOf`，跟著家具的位置走
+
 ### 擺件（擺件商店賣的）
 
 `draw/decor.py` 的 `DECOR` 清單：id、名字、畫的函式、價錢、預設放哪間的哪裡、是不是掛在牆上。

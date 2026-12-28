@@ -71,23 +71,23 @@ const inside = (b: Block, x: number, y: number) => x > b.x0 && x < b.x1 && y > b
 
 /** 線段有沒有穿過這一塊（只擦到邊不算） */
 export function crosses(b: Block, ax: number, ay: number, bx: number, by: number): boolean {
-  let t0 = 0;
-  let t1 = 1;
+  // 找一條路會問上萬次：先用範圍擋掉，也不要在這裡建陣列
+  if ((ax <= b.x0 && bx <= b.x0) || (ax >= b.x1 && bx >= b.x1) || (ay <= b.y0 && by <= b.y0) || (ay >= b.y1 && by >= b.y1)) return false;
   const dx = bx - ax;
   const dy = by - ay;
-  for (const [p, q] of [
-    [-dx, ax - b.x0],
-    [dx, b.x1 - ax],
-    [-dy, ay - b.y0],
-    [dy, b.y1 - ay],
-  ]) {
-    if (p === 0) {
-      if (q <= 0) return false;
-      continue;
-    }
-    const r = q / p;
-    if (p < 0) t0 = Math.max(t0, r);
-    else t1 = Math.min(t1, r);
+  let t0 = 0;
+  let t1 = 1;
+  if (dx) {
+    const u = (b.x0 - ax) / dx;
+    const v = (b.x1 - ax) / dx;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+  }
+  if (dy) {
+    const u = (b.y0 - ay) / dy;
+    const v = (b.y1 - ay) / dy;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
   }
   return t1 - t0 > 1e-6;
 }
@@ -168,18 +168,32 @@ function walk(a: Pt, b: Pt, blocks: Block[], width: number): Pt[] {
   const X = (c: number) => EDGE + (c % cols) * CELL;
   const Y = (c: number) => WALK_TOP + Math.floor(c / cols) * CELL;
   const shut = new Uint8Array(cols * rows);
-  for (let c = 0; c < shut.length; c++) if (blocks.some((k) => inside(k, X(c), Y(c)))) shut[c] = 1;
+  // 每件家具只塗它蓋到的那幾格
+  for (const k of blocks) {
+    for (let cy = Math.max(0, Math.floor((k.y0 - WALK_TOP) / CELL)); cy < rows && WALK_TOP + cy * CELL < k.y1; cy++) {
+      for (let cx = Math.max(0, Math.floor((k.x0 - EDGE) / CELL)); cx < cols && EDGE + cx * CELL < k.x1; cx++) {
+        if (inside(k, EDGE + cx * CELL, WALK_TOP + cy * CELL)) shut[cy * cols + cx] = 1;
+      }
+    }
+  }
 
   /** 進出家具的那個點：最近、走得到的一格 */
   const door = (p: Pt, own: Block[]): number => {
     let best = -1;
     let bestD = Infinity;
-    for (let c = 0; c < shut.length; c++) {
-      if (shut[c]) continue;
-      const d = Math.hypot(X(c) - p.x, Y(c) - p.y);
-      if (d < bestD && free(p, { x: X(c), y: Y(c) }, own)) {
-        best = c;
-        bestD = d;
+    // 從最近的那一列往上下找：很快就有一個近的，後面大多不用再檢查
+    const row = Math.min(rows - 1, Math.max(0, Math.round((p.y - WALK_TOP) / CELL)));
+    for (let k = 0; k < rows * 2; k++) {
+      const cy = row + (k % 2 ? (k + 1) / 2 : -k / 2);
+      if (cy < 0 || cy >= rows || Math.abs(WALK_TOP + cy * CELL - p.y) > bestD) continue;
+      for (let c = cy * cols; c < (cy + 1) * cols; c++) {
+        if (shut[c]) continue;
+        const d = Math.hypot(X(c) - p.x, Y(c) - p.y);
+        // 一樣近的挑編號小的（結果固定）
+        if ((d < bestD || (d === bestD && c < best)) && free(p, { x: X(c), y: Y(c) }, own)) {
+          best = c;
+          bestD = d;
+        }
       }
     }
     return best;
@@ -244,7 +258,8 @@ function walk(a: Pt, b: Pt, blocks: Block[], width: number): Pt[] {
   if (cost[goal] === Infinity) return [b];
 
   const cells: Pt[] = [];
-  for (let c = goal; c >= 0; c = prev[c]) cells.unshift({ x: X(c), y: Y(c) });
+  for (let c = goal; c >= 0; c = prev[c]) cells.push({ x: X(c), y: Y(c) });
+  cells.reverse();
   // 拉直：從現在這點看得到的最遠那個轉彎
   const pts = [a, ...cells, b];
   const out: Pt[] = [];

@@ -2,7 +2,8 @@
  * 窗外的風景：天空、遠山、近處的小鎮分三層（scripts/pixel-house/draw/view.py 畫的，左右接得起來）。
  *
  * 滑動房間時，越遠的越像跟著你走：窗框動了 10 格，天空只差 2 格沒跟上、近處幾乎黏在窗戶上。
- * 只有滑動時才重畫（一張不到 50×50 格的小畫布），停下來就不動。
+ * 用背景圖的位置來挪，不用畫布（畫布會自成一個圖層，害上面的家具也被拆開，見 roomShade.ts）。
+ * 只有滑動時才變，停下來就不動。
  */
 import { ROOM_W, STRIP_ROOMS, type RoomId, type Scene } from "./houseData";
 import type { ItemBox } from "./houseLogic";
@@ -52,28 +53,16 @@ const BIRD = [
   [".....", "..b..", "bb.bb"],
 ];
 
-export function drawView(cv: HTMLCanvasElement, im: HTMLImageElement, room: RoomId, offsets: number[], flyer: Flyer | null, scene: Scene): void {
-  const ctx = cv.getContext("2d");
-  if (!ctx) return;
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  offsets.forEach((from, i) => {
-    // 山和小鎮在小鳥前面（牠從後面飛過去）
-    if (i === 2 && flyer) drawFlyer(ctx, flyer, scene);
-    for (let x = -from; x < cv.width; x += VIEW_W) ctx.drawImage(im, 0, i * VIEW_H + VIEW_TOP[room], VIEW_W, VIEW_H - VIEW_TOP[room], x, 0, VIEW_W, VIEW_H - VIEW_TOP[room]);
-  });
-}
+/** 第幾層的背景圖位置（元素大小 = 玻璃，1px = 1 格）；圖往右一直接下去 */
+export const viewPos = (room: RoomId, offsets: number[], i: number) => `${-offsets[i]}px ${-(i * VIEW_H + VIEW_TOP[room])}px`;
 
-function drawFlyer(ctx: CanvasRenderingContext2D, f: Flyer, scene: Scene) {
+/** 小鳥、流星這一格要塗哪些點 */
+export function flyerCells(f: Flyer, scene: Scene): { x: number; y: number; color: string }[] {
+  const x0 = Math.round(f.x);
+  const y0 = Math.round(f.y);
   if (f.kind === "star") {
-    for (let i = 0; i < 7; i++) {
-      ctx.fillStyle = i < 2 ? "#ffffff" : i < 4 ? "#fff4c8" : "rgba(170, 182, 230, 0.7)";
-      ctx.fillRect(Math.round(f.x) - i * f.dir, Math.round(f.y) - Math.floor(i / 2), 1, 1);
-    }
-    return;
+    return Array.from({ length: 7 }, (_, i) => ({ x: x0 - i * f.dir, y: y0 - Math.floor(i / 2), color: i < 2 ? "#ffffff" : i < 4 ? "#fff4c8" : "#aab6e6b3" }));
   }
-  ctx.fillStyle = scene === "dusk" ? "#5d4a58" : "#4a5a6c";
-  BIRD[[0, 1, 2, 1][f.n % 4]].forEach((row, j) => {
-    for (let i = 0; i < row.length; i++) if (row[i] === "b") ctx.fillRect(Math.round(f.x) + (f.dir > 0 ? i : -i), Math.round(f.y) + j, 1, 1);
-  });
+  const color = scene === "dusk" ? "#5d4a58" : "#4a5a6c";
+  return BIRD[[0, 1, 2, 1][f.n % 4]].flatMap((row, j) => [...row].flatMap((c, i) => (c === "b" ? [{ x: x0 + i * f.dir, y: y0 + j, color }] : [])));
 }

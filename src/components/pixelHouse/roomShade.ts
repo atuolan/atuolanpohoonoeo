@@ -4,11 +4,22 @@
  *
  * 每間房兩張小畫布（一格一點），擺設或時間變了才重畫一次，平常不動。
  */
-import type { Scene } from "./houseData";
+import { ROOM_H, ROOM_W, type Scene } from "./houseData";
 import { footOf } from "./housePath";
 import type { PlacedItem } from "./houseSpots";
 
 const cache = new Map<string, Promise<HTMLImageElement | null>>();
+/**
+ * 影子畫好轉成一般圖片再放進房間，不要直接放畫布：
+ * 瀏覽器一定把畫布獨立成一個圖層，墊在最底下的畫布會害上面每件家具也各自變成一層（16 層變 65 層，滑房間重兩成）。
+ */
+function paper(w: number, h: number) {
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  return { cv, ctx: cv.getContext("2d", { willReadFrequently: true }) };
+}
+
 /** 讀一張圖（讀過的留著）；讀不到就是 null，少一塊影子而已 */
 export function loadImage(src: string): Promise<HTMLImageElement | null> {
   let p = cache.get(src);
@@ -30,18 +41,16 @@ const DX = 2;
 const DY = 2;
 
 /** 牆上的影子：把每件的形狀往右下挪一點，整片塗成同一個顏色（疊在一起也不會變更深） */
-export async function drawWallShade(cv: HTMLCanvasElement, items: { it: PlacedItem; src: string }[]): Promise<void> {
+export async function wallShade(h: number, items: { it: PlacedItem; src: string }[]): Promise<string> {
   const imgs = await Promise.all(items.map(async (i) => ({ ...i, im: await loadImage(i.src) })));
-  const ctx = cv.getContext("2d");
-  if (!ctx) return;
-  ctx.globalCompositeOperation = "source-over";
-  ctx.clearRect(0, 0, cv.width, cv.height);
+  const { cv, ctx } = paper(ROOM_W, h);
+  if (!ctx) return "";
   ctx.imageSmoothingEnabled = false;
   for (const { it, im } of imgs) if (im) ctx.drawImage(im, it.x + DX, it.y + DY, it.w, it.h);
   ctx.globalCompositeOperation = "source-in";
   ctx.fillStyle = INK;
   ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.globalCompositeOperation = "source-over";
+  return cv.toDataURL();
 }
 
 /** 四個角缺一格的長方形 */
@@ -54,10 +63,9 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
 }
 
 /** 家具底下的影子：佔地的那一塊往右、往前多一點 */
-export function drawFloorShade(cv: HTMLCanvasElement, top: number, items: PlacedItem[], sun: { x: number; w: number } | null, scene: Scene, floorTop: number): void {
-  const ctx = cv.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, cv.width, cv.height);
+export function floorShade(top: number, items: PlacedItem[], sun: { x: number; w: number } | null, scene: Scene, floorTop: number): string {
+  const { cv, ctx } = paper(ROOM_W, ROOM_H - top);
+  if (!ctx) return "";
   if (sun && scene !== "night") {
     // 陽光：窗戶的形狀斜斜地落在地上，中間是窗框的影子
     ctx.fillStyle = scene === "day" ? "rgba(255, 246, 205, 0.34)" : "rgba(255, 205, 140, 0.3)";
@@ -83,5 +91,5 @@ export function drawFloorShade(cv: HTMLCanvasElement, top: number, items: Placed
     const d = Math.max(3, Math.round((f.y1 - f.y0) * 0.6));
     pill(ctx, f.x0, f.y1 - d - top, w + 3, d + 2);
   }
-  ctx.globalAlpha = 1;
+  return cv.toDataURL();
 }

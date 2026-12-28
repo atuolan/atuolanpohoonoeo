@@ -148,13 +148,13 @@ watch(
 // ===== 位置 =====
 
 const root = computed(() => ({
-  transform: `translate3d(${u(stripX(props.k.me))}px, ${u(props.k.me.y)}px, 0)`,
+  transform: `translate(${u(stripX(props.k.me))}px, ${u(props.k.me.y)}px)`,
   transition: props.k.mode.value === "held" || !props.k.moveMs.value ? "none" : `transform ${props.k.moveMs.value}ms ${props.k.moveEase.value}`,
 }));
 const layer = computed(() => (props.k.mode.value === "held" ? LAYER.held : props.z));
 /** 被抱著、往下掉：只有身體離地，影子留在地上 */
 const body = computed(() => ({
-  transform: `translate3d(0, ${-u(props.k.lift.value)}px, 0)`,
+  transform: `translate(0, ${-u(props.k.lift.value)}px)`,
   transition: props.k.mode.value === "held" && props.k.moveMs.value && !props.k.lift.value ? `transform ${props.k.moveMs.value}ms ${props.k.moveEase.value}` : "none",
 }));
 const canvasStyle = computed(() => {
@@ -411,11 +411,11 @@ const label = computed(() => {
   top: 0;
   width: 0;
   height: 0;
-  will-change: transform;
 }
 
-.hp-top {
-  will-change: auto;
+/* 站著的時候不用 will-change：走路的 transition 會自己變成圖層 */
+.hp.is-held {
+  will-change: transform;
 }
 
 .hp-body {
