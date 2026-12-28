@@ -6,6 +6,7 @@
  * 不用計時器一直算；App 關著的時候什麼都不跑。
  */
 import { emptyPetHome, parsePetHome, type PetHome } from "./petHome";
+import { parseTuck, type TuckState } from "./houseCare";
 import { DIRT_FIRST, DIRT_INTERVAL_MS, parseDeeds, parseDirt, parseMail, type DeedKind, type DirtMap, type MailState } from "./houseChores";
 import { parsePendingGifts, type PendingGift } from "./houseLines";
 
@@ -32,6 +33,8 @@ export interface HouseLifeState {
   deeds: Record<string, string>;
   /** 他忙完帶錢回來：最後一次發過的是哪一趟（聊天裡暫離的 id） */
   paidAway: string;
+  /** 哄他睡了：睡到什麼時候（沒有就是 null） */
+  tuck: TuckState | null;
 }
 
 const STORAGE_KEY = "pixel_house_life";
@@ -57,6 +60,7 @@ export function defaultHouseLifeState(now: Date = new Date()): HouseLifeState {
     pets: emptyPetHome(now.getTime()),
     deeds: {},
     paidAway: "",
+    tuck: null,
   };
 }
 
@@ -84,6 +88,7 @@ export function parseHouseLifeState(raw: unknown, now: Date = new Date()): House
     choreAt: typeof r.choreAt === "number" && Number.isFinite(r.choreAt) && r.choreAt > 0 ? r.choreAt : 0,
     deeds: parseDeeds(r.deeds),
     paidAway: typeof r.paidAway === "string" ? r.paidAway : "",
+    tuck: parseTuck(r.tuck, now.getTime()),
   };
 }
 

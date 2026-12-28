@@ -108,9 +108,14 @@ export function useHouseInteract(deps: {
     const now = Date.now();
     taps = [...taps.filter((t) => now - t <= PAT_WINDOW_MS), now];
     const m = patMood(taps, now, deps.sleeping.value);
+    react(m, pickPatLine(m));
+  }
+
+  /** 冒愛心（或煩、想睡）加一句話 */
+  function react(m: PatMood, text: string) {
     mood.value = m;
     fxKey.value++;
-    speak(pickPatLine(m), PAT_MS);
+    speak(text, PAT_MS);
     if (moodTimer) clearTimeout(moodTimer);
     moodTimer = setTimeout(() => {
       moodTimer = null;
@@ -181,5 +186,5 @@ export function useHouseInteract(deps: {
 
   onUnmounted(reset);
 
-  return { menuOpen, say, mood, fxKey, notice, gifts, toggleMenu, closeMenu, pat, collect, showNotice, reset };
+  return { menuOpen, say, mood, fxKey, notice, gifts, toggleMenu, closeMenu, pat, react, speak, collect, showNotice, reset };
 }

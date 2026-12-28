@@ -19,6 +19,8 @@ export interface ResidentDeps {
   defaults: (room: RoomId) => Record<string, Pos>;
   /** ACTS 以外的動作（打掃某一處髒污）：站哪、什麼姿勢 */
   extraAct?: (key: string) => ActDef | undefined;
+  /** 你交代他一直做的事（哄睡）：真實狀態沒有指定時照這個，沒有就回傳 null */
+  hold?: () => string | null;
   /** 挑下一件事之前先問：要不要去做 ACTS 以外的事（回傳動作的 key；不做回傳 null） */
   pickExtra?: (current: string, room: RoomId) => string | null;
 }
@@ -49,6 +51,9 @@ export function useHouseResident(deps: ResidentDeps) {
   let legTimer: ReturnType<typeof setTimeout> | null = null;
   let dead = false;
 
+  /** 現在一定要做的事：真實狀態優先，再來是你交代的 */
+  const wanted = (status: ResidentStatus = deps.status.value) => forcedAct(status) ?? deps.hold?.() ?? null;
+
   const dwell = (key: string) => dwellMs(key, Math.random, deps.calm.value);
 
   function clearTimers() {
@@ -68,7 +73,7 @@ export function useHouseResident(deps: ResidentDeps) {
     if (nextTimer) clearTimeout(nextTimer);
     nextTimer = setTimeout(() => {
       if (dead) return;
-      const forced = forcedAct(deps.status.value);
+      const forced = wanted();
       if (forced && forced === act.value && !walking.value) {
         // 一直在睡／在忙：原地繼續
         schedule(dwell(forced));
@@ -123,7 +128,7 @@ export function useHouseResident(deps: ResidentDeps) {
   function start(fromDoor = false) {
     clearTimers();
     home.value = true;
-    const first = forcedAct(deps.status.value) ?? pickAct(deps.scene.value, null, null);
+    const first = wanted() ?? pickAct(deps.scene.value, null, null);
     if (fromDoor) {
       // 出門回來：從客廳大門走進來
       const door = spotOf("door");
@@ -171,7 +176,7 @@ export function useHouseResident(deps: ResidentDeps) {
     if (!paused) return;
     paused = false;
     if (!home.value) return;
-    const forced = forcedAct(deps.status.value);
+    const forced = wanted();
     if (forced && forced !== act.value) goTo(forced);
     else schedule(dwell(act.value));
   }
@@ -188,9 +193,22 @@ export function useHouseResident(deps: ResidentDeps) {
       start(prev === "away" || prev === "date");
       return;
     }
-    const forced = forcedAct(next);
+    const forced = wanted(next);
     if (forced && forced !== act.value) goTo(forced);
     else if (!forced && (prev === "sleep" || prev === "busy")) goTo(pickAct(deps.scene.value, act.value, me.room));
+  }
+
+  /** 使用者叫他去做一件事。不在家、真實狀態有指定（在睡、在忙）時不去，回傳 false */
+  function ask(key: string): boolean {
+    if (!home.value || forcedAct(deps.status.value)) return false;
+    goTo(key);
+    return true;
+  }
+
+  /** 不做現在這件了，換一件（叫他起床） */
+  function moveOn() {
+    if (!home.value) return;
+    goTo(wanted() ?? pickAct(deps.scene.value, act.value, me.room));
   }
 
   onUnmounted(() => {
@@ -198,7 +216,7 @@ export function useHouseResident(deps: ResidentDeps) {
     clearTimers();
   });
 
-  return { me, act, walking, facing, moveMs, heading, home, crossing, depthY, start, pause, resume, leave, onStatusChange };
+  return { me, act, walking, facing, moveMs, heading, home, crossing, depthY, start, pause, resume, leave, onStatusChange, ask, moveOn };
 }
 
 /** 橫條上的 x（房間格子）：第幾間 × 一間的寬度 + 房間裡的 x */

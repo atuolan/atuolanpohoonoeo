@@ -184,10 +184,11 @@ export function pickAct(scene: Scene, current: string | null, room: RoomId | nul
 export const CALM_FACTOR = 4;
 
 /**
- * 每件事做多久（毫秒）：睡覺 3～5 分鐘，其他 20～40 秒。
+ * 每件事做多久（毫秒）：睡覺 3～5 分鐘、泡澡 1.5～2 分鐘，其他 20～40 秒。
  * calm（設定的「少走動」）：再乘 4 倍，一兩分鐘才換一件事，比較省電。
  */
 export function dwellMs(act: string, rand: () => number = Math.random, calm = false): number {
+  if (act === "soak") return 90_000 + rand() * 30_000;
   const base = act === "sleep" ? 180_000 + rand() * 120_000 : 20_000 + rand() * 20_000;
   return calm ? base * CALM_FACTOR : base;
 }

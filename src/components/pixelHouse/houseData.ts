@@ -168,6 +168,10 @@ export type FurnitureAction =
   | { kind: "app"; app: string; to: string }
   | { kind: "choose"; to: string; options: { app: string; label: string }[] }
   | { kind: "enter-bath"; to: string }
+  /** 哄他睡、叫他起床（houseCare.ts） */
+  | { kind: "bed"; to: string }
+  /** 泡澡；有養貓狗時也可以幫牠洗 */
+  | { kind: "tub"; to: string }
   /** 打開衣櫃，從這個部位開始 */
   | { kind: "wardrobe"; to: string; slot: string };
 
@@ -191,6 +195,7 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     tv: { kind: "app", app: "game", to: "遊戲中心" },
     "desk-lamp": { kind: "app", app: "pomodoro", to: "番茄鐘" },
     phone: { kind: "app", app: "peek-phone", to: "偷看手機" },
+    bed: { kind: "bed", to: "哄睡、叫起床" },
     "floor-box": { kind: "app", app: "settings", to: "設定" },
   },
   kitchen: {
@@ -198,6 +203,7 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     window: { kind: "app", app: "weather", to: "天氣" },
   },
   bath: {
+    bathtub: { kind: "tub", to: "泡澡" },
     "skincare-shelf": { kind: "app", app: "shop", to: "商店" },
     mirror: { kind: "wardrobe", to: "換外觀", slot: "hair" },
     "laundry-basket": { kind: "wardrobe", to: "換衣服", slot: "shirt" },
@@ -209,11 +215,9 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
 export const COMING_SOON: { label: string; where: string }[] = [
   { label: "一起看電影", where: "客廳的沙發" },
   { label: "日記", where: "臥室的相框" },
-  { label: "哄他睡覺／叫他起床", where: "臥室的床" },
   { label: "做菜小遊戲", where: "廚房的爐子" },
   { label: "購物清單", where: "廚房的調味料架" },
   { label: "記帳", where: "廚房的餐桌" },
-  { label: "泡澡", where: "浴室的浴缸" },
   { label: "洗衣和換季", where: "浴室的毛巾" },
 ];
 
@@ -238,6 +242,8 @@ export interface ActDef {
   behind?: string;
   /** 睡覺：腳的位置（房間格子；跟著 anchor 家具走）。只露出頭在枕頭上，身體在鼓起來的被子裡 */
   lie?: [number, number];
+  /** 到了之後往上提幾格（坐在浴缸裡，頭要露出缸緣） */
+  lift?: number;
   /** 坐在這件家具上（椅子）：這件畫在他前面，他往下坐一點、腳藏起來（從背後看只露出椅背上面）。這件家具不在就站著 */
   seat?: string;
 }
@@ -266,6 +272,8 @@ export const ACTS: Record<string, ActDef> = {
   brush: { room: "bath", x: 85, y: 158, anchor: "sink", pose: "back", label: "刷牙中" },
   mirror: { room: "bath", x: 86, y: 162, anchor: "mirror", pose: "happy", label: "照鏡子" },
   shower: { room: "bath", x: 31, y: 150, anchor: "bathtub", pose: "back", label: "洗澡中", steam: [44, 70], behind: "bathtub" },
+  // 泡澡（點浴缸放水才會去，不會自己挑到）：用睡覺那張只有頭、閉著眼的圖，下巴剛好在缸緣上
+  soak: { room: "bath", x: 30, y: 150, lift: 4, anchor: "bathtub", pose: "sleep", label: "泡澡中", steam: [48, 92], behind: "bathtub" },
 };
 
 export type Scene = "day" | "dusk" | "night";

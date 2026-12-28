@@ -68,6 +68,8 @@ import { useHouseCat, type HouseCat } from "./useHouseCat";
 import { usePetHome } from "./usePetHome";
 import { DIRT_ART, DIRT_BY_ID, choreAct, type DirtKind } from "./houseChores";
 import { useHouseChores } from "./useHouseChores";
+import { BATH_BALLS, bathProblem, BUBBLE_ROWS, FOAM_DX, FOAM_DY, FOAM_H, FOAM_W, foamPalette, foamRows, type BathBall, type CareNow } from "./houseCare";
+import { useHouseCare } from "./useHouseCare";
 import { useHouseInteract } from "./useHouseInteract";
 import HouseAppsSheet from "./HouseAppsSheet.vue";
 import HouseDockEditor from "./HouseDockEditor.vue";
@@ -231,12 +233,10 @@ interface RenderItem extends LayoutItem {
   action?: FurnitureAction;
 }
 
-/** 有沒有養貓或狗（在下面才建好；家具這邊要先知道，浴缸才能點） */
+/** 有沒有養貓或狗（在下面才建好；浴缸的說明要先知道） */
 const catAdopted = ref(false);
-/** 有養貓狗：點浴缸是幫牠洗澡（泡澡還沒開放） */
-const WASH_CAT = "__wash-cat__";
 function actionOf(room: RoomId, id: string): FurnitureAction | undefined {
-  if (room === "bath" && id === "bathtub" && catAdopted.value) return { kind: "app", app: WASH_CAT, to: "幫寵物洗澡" };
+  if (room === "bath" && id === "bathtub" && catAdopted.value) return { kind: "tub", to: "泡澡、幫寵物洗澡" };
   return FURNITURE_ACTIONS[room][id];
 }
 
@@ -453,6 +453,8 @@ const life = useHouseResident({
   // 打掃：髒污那邊決定要不要去、去哪一處（chores 在下面才建好，所以包一層）
   extraAct: choreAct,
   pickExtra: (current, room) => chores?.pickExtra(current, room) ?? null,
+  // 哄他睡了就一直睡（care 也在下面）
+  hold: () => care?.hold() ?? null,
 });
 
 async function ensureResident() {
@@ -541,6 +543,61 @@ const chores = useHouseChores({
   charId: residentId,
 });
 
+// ===== 照顧他：點床哄睡／叫起床、點浴缸泡澡 =====
+const careNow = (): CareNow => ({
+  resident: !!residentId.value,
+  home: isHome.value && !walkUntil.value,
+  status: status.value,
+  act: life.act.value,
+  walking: life.walking.value,
+  pronoun: pronoun.value,
+});
+const care = useHouseCare({
+  charId: residentId,
+  care: careNow,
+  act: life.act,
+  walking: life.walking,
+  home: life.home,
+  ask: life.ask,
+  moveOn: life.moveOn,
+  speak: play.speak,
+  react: play.react,
+  notify: play.showNotice,
+});
+/** 泡在浴缸裡（走到了才算） */
+const soaking = computed(() => !life.walking.value && life.act.value === "soak");
+
+/** 浴缸裡的水或泡泡（圖照沐浴球換色，用過的留著） */
+const bathImageCache = new Map<string, { foam: string; bubble: string }>();
+function bathImages(ball: BathBall) {
+  let imgs = bathImageCache.get(ball.id);
+  if (!imgs) {
+    const palette = foamPalette(ball);
+    imgs = { foam: pixelSvg(foamRows(ball.price === 0), palette), bubble: pixelSvg(BUBBLE_ROWS, palette) };
+    bathImageCache.set(ball.id, imgs);
+  }
+  return imgs;
+}
+const bathView = computed(() => {
+  const ball = care.bath.value;
+  const tub = ball ? roomItems.value.bath.find((i) => i.id === "bathtub") : undefined;
+  if (!ball || !tub) return null;
+  const x = stripX({ room: "bath", x: tub.px }) + FOAM_DX;
+  const y = tub.py + FOAM_DY;
+  const left = u(x) + stripOffset.value - scrollX.value;
+  // 放水：從水龍頭流到水面。水龍頭被搬走了（不在浴缸正上方）就不畫
+  const tap = roomItems.value.bath.find((i) => i.id === "tub-tap");
+  const mouth = tap ? { x: tap.px + 6 - tub.px - FOAM_DX, y: tap.py + tap.h - 1 - y } : null;
+  const pouring = !soaking.value && !!mouth && mouth.x >= 0 && mouth.x <= FOAM_W - 2 && mouth.y < 0;
+  return {
+    ...bathImages(ball),
+    water: pouring && mouth ? { left: `${u(mouth.x)}px`, top: `${u(mouth.y)}px`, width: `${u(2)}px`, height: `${u(FOAM_H - 2 - mouth.y)}px` } : null,
+    plain: ball.price === 0,
+    offscreen: left + u(FOAM_W) < 0 || left > stageW.value,
+    style: { left: `${u(x)}px`, top: `${u(y)}px`, width: `${u(FOAM_W)}px`, height: `${u(FOAM_H)}px` },
+  };
+});
+
 /** 髒污畫在哪（水槽的碗、洗衣籃的衣服跟著家具走） */
 const dirtSpots = computed(() =>
   Object.keys(chores.dirt.value).flatMap((id) => {
@@ -615,6 +672,27 @@ function washFromTub() {
   if (!c) return;
   const why = kittyOf(c.id)?.care("wash");
   if (why) play.showNotice(why);
+}
+/** 點浴缸：選他要泡什麼；有養貓狗雪貂時也可以幫最髒的那隻洗 */
+function onTubTap(name: string) {
+  const pet = pets.dirtiest();
+  const why = bathProblem(careNow());
+  if (!pet && why) {
+    play.showNotice(why, true);
+    return;
+  }
+  choosing.value = {
+    name: why ? `${name}（${why}）` : name,
+    options: [
+      ...(pet ? [{ app: WASH_OPTION, label: `幫${pet.name}洗澡` }] : []),
+      ...(why ? [] : BATH_BALLS.map((b) => ({ app: `${BATH_OPTION}${b.id}`, label: b.price ? `${b.name}　${b.price} 金幣` : `${pet ? `讓${pronoun.value}` : ""}泡${b.name}` }))),
+    ],
+  };
+}
+/** 點床：哄睡、叫起床；他在聊天裡真的睡著就帶你去聊天 */
+function onBedTap() {
+  if (care.tapBed().do !== "chat") return;
+  choosing.value = { name: `${pronoun.value}在聊天裡睡著了`, options: [{ app: WAKE_IN_CHAT, label: `去聊天留言，叫${pronoun.value}起床` }] };
 }
 /** 點貓砂盆：有貓在等著上廁所就帶牠過去，不然就是鏟一鏟 */
 function onLitterTap() {
@@ -817,8 +895,8 @@ const gliderStyle = computed(() => {
   }
   return { left: `${side * w * 0.36 - u(4.5)}px`, top: `${-h * 0.57 + drop}px`, width: `${u(9)}px`, height: `${u(8)}px` };
 });
-/** 他現在有空讓蜜袋鼯爬上來：在家、醒著、沒在陪狗散步 */
-const residentFree = computed(() => isHome.value && !lying.value && !walkUntil.value);
+/** 他現在有空讓蜜袋鼯爬上來：在家、醒著、沒在泡澡、沒在陪狗散步 */
+const residentFree = computed(() => isHome.value && !lying.value && !soaking.value && !walkUntil.value);
 /** 跑到他身上的蜜袋鼯（一次一隻）：晚上在肩上、白天在口袋裡 */
 const gliderOnHim = computed(() => {
   const t = now.value.getTime();
@@ -1139,7 +1217,7 @@ const spriteSrc = computed(() => {
 /** 紙娃娃現在用哪個動作：有畫的就用，沒畫的先用正面 */
 /** 睡覺的圖還沒畫：用正面站姿自動做的那張（dollCompose，只有頭、閉眼），放在枕頭上 */
 const autoSleepFrom = computed(() => (doll.value && !doll.value.poses[SLEEP_POSE] ? autoSleepSource(doll.value) : null));
-const autoSleep = computed(() => lying.value && !!autoSleepFrom.value);
+const autoSleep = computed(() => (lying.value || soaking.value) && !!autoSleepFrom.value);
 /** 睡覺時是直的（頭在枕頭上、身體在被子裡）；只有側面圖的舊紙娃娃和暫用的走路圖才轉 90 度躺著 */
 const sleepUpright = computed(() => lying.value && !!doll.value && (!!doll.value.poses[SLEEP_POSE] || autoSleepFrom.value === "front"));
 const dollPoseKey = computed<string | null>(() => {
@@ -1199,13 +1277,16 @@ const spriteSize = computed(() => {
   return { w: (sz.w / sz.h) * h, h };
 });
 
+/** 點得到他的高度：睡覺、泡澡時只露出頭，下面留給床和浴缸（不然點棉被會變成點他） */
+const hitH = computed(() => spriteSize.value.h * (autoSleep.value ? 0.5 : 1));
+
 /** 他的腳在畫面上的位置（橫條或浴室裡的座標） */
 const mePos = computed(() => {
   if (lying.value && meAct.value.lie) {
     const p = followAnchor(meAct.value.lie, meAct.value.anchor, currentOf("bedroom"), defaultsOf("bedroom"));
     return { x: stripX({ room: "bedroom", x: p.x }), y: p.y };
   }
-  return { x: stripX(life.me), y: life.me.y };
+  return { x: stripX(life.me), y: life.me.y - (life.walking.value ? 0 : (meAct.value?.lift ?? 0)) };
 });
 
 // 用位移（transform）移動：不用每一格重新排版，交給顯示晶片處理，比改 left/top 省電
@@ -1293,10 +1374,16 @@ const choosing = ref<{ name: string; options: { app: string; label: string }[] }
 
 const ADOPT_OPTION = "__adopt-cat__";
 const VET_OPTION = "__vet-cat__:";
+const WASH_OPTION = "__wash-pet__";
+const BATH_OPTION = "__bath__:";
+const WAKE_IN_CHAT = "__wake-in-chat__";
 function pickOption(app: string) {
   choosing.value = null;
   if (app === ADOPT_OPTION) openCatSheet("adopt");
   else if (app.startsWith(VET_OPTION)) openCatSheet(app.slice(VET_OPTION.length));
+  else if (app === WASH_OPTION) washFromTub();
+  else if (app.startsWith(BATH_OPTION)) void care.runBath(app.slice(BATH_OPTION.length));
+  else if (app === WAKE_IN_CHAT) openChat();
   else emit("navigate", app);
 }
 
@@ -1305,16 +1392,12 @@ function onItemClick(it: { room: RoomId; id: string; name: string; action?: Furn
   // 信箱裡有今天的信：這次點是收信，不打開訊息
   if (it.room === "living" && it.id === "mailbox" && chores.mailReady.value && chores.takeMail()) return;
   const action = it.action;
-  if (action.kind === "app" && action.app === WASH_CAT) {
-    flashKey.value = `${it.room}:${it.id}`;
-    setTimeout(() => (flashKey.value = null), 160);
-    washFromTub();
-    return;
-  }
   flashKey.value = `${it.room}:${it.id}`;
   setTimeout(() => {
     flashKey.value = null;
     if (action.kind === "enter-bath") scrollToRoom(stripIndex("bath"));
+    else if (action.kind === "bed") onBedTap();
+    else if (action.kind === "tub") onTubTap(it.name);
     else if (action.kind === "choose") {
       // 還沒養寵物：客廳大門多一個「領養寵物」
       // 有貓生病：大門多一個「帶去看醫生」
@@ -2044,11 +2127,11 @@ function labelStyle(room: RoomId, it: RenderItem) {
 
       <!-- 他 -->
       <div v-if="isHome" class="ph-me" :class="{ 'is-offscreen': !meVisible }" :style="meStyle">
-        <div v-if="!lying && !seatedOn" class="ph-me-shadow" :style="{ width: `${u(24)}px`, height: `${u(3.4)}px` }"></div>
+        <div v-if="!lying && !seatedOn && !soaking" class="ph-me-shadow" :style="{ width: `${u(24)}px`, height: `${u(3.4)}px` }"></div>
         <div
           v-if="dollPose"
           class="ph-me-sprite ph-doll"
-          :class="{ 'is-hop': !life.walking.value && (meAct?.hop || play.mood.value === 'happy') }"
+          :class="{ 'is-hop': !life.walking.value && !soaking && (meAct?.hop || play.mood.value === 'happy') }"
           :style="spriteStyle"
         >
           <img v-for="(src, n) in dollFrames" v-show="n === dollFrame" :key="n" :src="src" alt="" draggable="false" />
@@ -2074,7 +2157,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
         </span>
         <button
           class="ph-me-hit"
-          :style="{ width: `${spriteSize.w}px`, height: `${spriteSize.h}px`, left: `${-spriteSize.w / 2}px`, top: `${-spriteSize.h}px` }"
+          :style="{ width: `${spriteSize.w}px`, height: `${hitH}px`, left: `${-spriteSize.w / 2}px`, top: `${-spriteSize.h}px` }"
           :aria-label="`${pronoun}，${meLine}，點了可以聊天或摸頭`"
           :aria-expanded="play.menuOpen.value"
           @click.stop="onMeTap"
@@ -2151,6 +2234,23 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :front-ids="frontIds[room]"
           @item-click="onItemClick"
         />
+      </div>
+
+      <!-- 浴缸裡的水、泡泡：在他和浴缸前面；他還在走過來時水龍頭開著 -->
+      <div v-if="isHome && bathView && !editMode" class="ph-bath" :class="{ 'is-offscreen': bathView.offscreen }" :style="bathView.style" aria-hidden="true">
+        <span v-if="bathView.water" class="ph-bath-water" :style="bathView.water"></span>
+        <img class="ph-bath-foam" :src="bathView.foam" alt="" draggable="false" />
+        <template v-if="soaking && !bathView.plain">
+          <img
+            v-for="(x, i) in [6, 41, 26, 50]"
+            :key="x"
+            class="ph-bath-bubble"
+            :src="bathView.bubble"
+            alt=""
+            draggable="false"
+            :style="{ left: `${u(x)}px`, top: `${-u(2)}px`, width: `${u(i % 2 ? 3 : 5)}px`, animationDelay: `${i * 0.7}s` }"
+          />
+        </template>
       </div>
 
       <template v-if="pets.home.value.cats.length && !editMode">
@@ -3077,6 +3177,34 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-steam i:nth-child(2) { left: -3px; animation-delay: 0.66s; }
 .ph-steam i:nth-child(3) { left: 9px; animation-delay: 1.32s; }
 
+/* 浴缸裡的水和泡泡：跟他前面的家具同一層，排在後面所以在浴缸前面 */
+.ph-bath {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.ph-bath-water {
+  position: absolute;
+  background: linear-gradient(90deg, #d8f0f9 50%, #a5d5e8 50%);
+  animation: ph-bath-water 400ms steps(1) infinite;
+}
+
+.ph-bath-foam {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+.ph-bath-bubble {
+  position: absolute;
+  opacity: 0;
+  animation: ph-bath-bubble 2.8s steps(14) infinite;
+}
+
 /* ===== 浴室 ===== */
 .ph-tint {
   position: absolute;
@@ -3365,6 +3493,18 @@ function labelStyle(room: RoomId, it: RenderItem) {
   100% { transform: translateY(-54px) scale(0.5); opacity: 0; }
 }
 
+@keyframes ph-bath-water {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(-1); }
+}
+
+@keyframes ph-bath-bubble {
+  0% { transform: translate(0, 0); opacity: 0; }
+  15% { opacity: 0.95; }
+  70% { transform: translate(6px, -44px); opacity: 0.8; }
+  100% { transform: translate(0, -64px); opacity: 0; }
+}
+
 /* 他不在畫面上（在別間）：跳、Z、蒸氣都先停，滑過去看到了再動 */
 .is-offscreen .ph-cat-sprite.is-hop,
 .is-offscreen .ph-cat-sprite.is-dance,
@@ -3374,6 +3514,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-cage.is-offscreen .ph-flip-b,
 .is-offscreen.ph-gift,
 .is-offscreen.ph-steam i,
+.is-offscreen .ph-bath-bubble,
+.is-offscreen .ph-bath-water,
 .is-offscreen .ph-zs span,
 .is-offscreen .ph-me-sprite.is-hop {
   animation-play-state: paused;
@@ -3383,6 +3525,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
   .ph-me-sprite.is-hop,
   .ph-zs span,
   .ph-steam i,
+  .ph-bath-bubble,
+  .ph-bath-water,
   .ph-gift,
   .ph-cat-sprite.is-hop,
   .ph-cat-sprite.is-dance,
