@@ -1,0 +1,590 @@
+<script setup lang="ts">
+/**
+ * 小屋裡的一隻寵物：畫牠（一張小畫布，跟著共用的時鐘換格）、影子、頭上冒的東西，和手指的動作：
+ *
+ * - 點一下：牠有反應，冒出小選單（照顧／玩／過來／把戲）
+ * - 在牠身上滑：摸牠，摸到哪裡反應不一樣
+ * - 按住不動：抱起來，拖到哪裡放哪裡
+ * - 在牠身上快速橫滑：還是換房間
+ *
+ * 牠自己要做什麼在 useHouseCat.ts，身體怎麼動在 petAnim/。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { SPECIES_COLORS } from "./houseCat";
+import { inkTable } from "./petAnim";
+import type { Actor, PetClock } from "./petAnim/clock";
+import { draw, PAD } from "./petAnim/rig";
+import { walkerArt } from "./petArt";
+import { pixelSvg } from "./pixelArt";
+import { tricksOf, type TrickDef } from "./petMood";
+import { isSwipe, regionAt } from "./petTouch";
+import { stripX } from "./useHouseResident";
+import type { HouseCat } from "./useHouseCat";
+
+const props = defineProps<{
+  k: HouseCat;
+  clock: PetClock;
+  /** 一個房間格子幾 px */
+  s: number;
+  visible: boolean;
+  /** 在他前面（蓋住他）還是後面 */
+  front: boolean;
+  editing: boolean;
+  /** 正在低頭吃：疊在牠前面的那個碗 */
+  bowl: { src: string; x: number; y: number; w: number; h: number } | null;
+  icons: { urge: string; sick: string };
+  /** 小選單開著嗎；trick = 正在看把戲那一排 */
+  menu: "main" | "trick" | null;
+  /** 牠在畫面上的左右位置、畫面多寬（選單靠邊時往裡面挪） */
+  screen: { x: number; w: number } | null;
+  /** 螢幕上的點 → 橫條上的房間格子 */
+  toHouse: (clientX: number, clientY: number) => { x: number; y: number };
+}>();
+
+const emit = defineEmits<{
+  /** 手指放上來了（收起別的選單） */
+  (e: "press"): void;
+  /** 點了一下 */
+  (e: "tap"): void;
+  /** 不是在摸牠，是要換房間 */
+  (e: "swipe", ev: PointerEvent, from: { x: number; y: number }): void;
+  (e: "held", on: boolean): void;
+  /** 抱到畫面邊邊：-1 左、1 右 */
+  (e: "edge", dir: -1 | 1): void;
+  (e: "drop"): void;
+  (e: "menu", what: "care" | "play" | "come" | "trick"): void;
+  (e: "trick", t: TrickDef): void;
+}>();
+
+const u = (n: number) => n * props.s;
+const pet = computed(() => props.k.cat.value!);
+const art = computed(() => walkerArt(pet.value.species, pet.value.color));
+
+// ===== 畫 =====
+
+const canvas = ref<HTMLCanvasElement | null>(null);
+let ctx: CanvasRenderingContext2D | null = null;
+let image: ImageData | null = null;
+let ink: Uint32Array | null = null;
+let px: Uint32Array | null = null;
+let shown: Uint8Array | null = null;
+const lut = computed(() => inkTable(SPECIES_COLORS[pet.value.species][pet.value.color]?.palette ?? {}));
+
+const actor: Actor = {
+  visible: () => props.visible && !!props.k.anim.value,
+  step(now) {
+    const an = props.k.anim.value;
+    const el = canvas.value;
+    if (!an || !el) return 250;
+    const { pose, next } = an.step(now);
+    const g = draw(an.rig, pose);
+    if (el.width !== g.w || el.height !== g.h || !ctx || !image) {
+      el.width = g.w;
+      el.height = g.h;
+      ctx = el.getContext("2d");
+      if (!ctx) return 1000;
+      image = ctx.createImageData(g.w, g.h);
+      px = new Uint32Array(image.data.buffer);
+      shown = null;
+    }
+    // 跟上一格一模一樣就不用重畫（呼吸、站著的時候大部分都是）
+    if (ink === lut.value && shown && same(shown, g.d)) return next;
+    ink = lut.value;
+    const d = g.d;
+    for (let i = 0; i < d.length; i++) px![i] = ink[d[i]];
+    ctx.putImageData(image, 0, 0);
+    if (!shown) shown = new Uint8Array(d.length);
+    shown.set(d);
+    return next;
+  },
+};
+function same(a: Uint8Array, b: Uint8Array): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+onMounted(() => {
+  props.clock.add(actor);
+  props.k.setWaker(() => props.clock.wake(actor));
+});
+onBeforeUnmount(() => {
+  props.clock.remove(actor);
+  props.k.setWaker(null);
+  cancel();
+});
+watch(
+  () => [props.visible, lut.value, props.k.anim.value],
+  () => props.clock.wake(actor),
+);
+
+// ===== 位置 =====
+
+const root = computed(() => ({
+  transform: `translate3d(${u(stripX(props.k.me))}px, ${u(props.k.me.y)}px, 0)`,
+  transition: props.k.mode.value === "held" || !props.k.moveMs.value ? "none" : `transform ${props.k.moveMs.value}ms ${props.k.moveEase.value}`,
+  zIndex: props.k.mode.value === "held" || props.menu ? 7 : props.front ? 4 : 2,
+}));
+/** 被抱著、往下掉：只有身體離地，影子留在地上 */
+const body = computed(() => ({
+  transform: `translate3d(0, ${-u(props.k.lift.value)}px, 0)`,
+  transition: props.k.mode.value === "held" && props.k.moveMs.value && !props.k.lift.value ? `transform ${props.k.moveMs.value}ms ${props.k.moveEase.value}` : "none",
+}));
+const canvasStyle = computed(() => {
+  const c = props.k.cell.value;
+  const a = art.value.art.sit;
+  const w = a[0].length + PAD.l + PAD.r;
+  const h = a.length + PAD.t + PAD.b;
+  return { width: `${u(w * c)}px`, height: `${u(h * c)}px`, left: `${-u((w / 2) * c)}px`, top: `${-u((a.length + PAD.t) * c)}px` };
+});
+const box = computed(() => ({ width: `${u(art.value.w)}px`, height: `${u(art.value.h)}px`, left: `${-u(art.value.w / 2)}px`, top: `${-u(art.value.h)}px` }));
+const top = computed(() => -u(art.value.h));
+/** 趴著睡、在家具上面時不畫影子 */
+const shadow = computed(() => props.k.mode.value === "held" || (props.k.me.y > 150 && !props.k.asleep.value));
+
+/** 睡著了頭上的 zZ：不跟著左右翻（Z 才不會反過來），顏色跟牠的外框一樣；靜態的圖 */
+const zzz = computed(() => {
+  const { art: a, w, h, zzz: z } = art.value;
+  if (!z || !props.k.asleep.value) return null;
+  const o = SPECIES_COLORS[pet.value.species][pet.value.color]?.palette.o ?? "#281D1D";
+  const gridW = a.sleep[0].length;
+  const cell = w / gridW;
+  const x = props.k.facing.value < 0 ? gridW - z.spot.x - z.spot.w : z.spot.x;
+  return {
+    src: pixelSvg(z.rows, { o }),
+    style: { left: `${u(-w / 2 + x * cell)}px`, top: `${u(-h + z.spot.y * cell)}px`, width: `${u(z.spot.w * cell)}px`, height: `${u(z.spot.h * cell)}px` },
+  };
+});
+
+// ===== 手指 =====
+
+/** 手放著這麼久就算在摸；按住這麼久沒動就抱起來 */
+const REST_MS = 140;
+const LIFT_MS = 430;
+const SLOP = 7;
+/** 抱著的時候腳在手指下面幾格（不會被手指擋住） */
+const GRIP = 9;
+
+interface Press {
+  id: number;
+  x0: number;
+  y0: number;
+  t0: number;
+  /** 上一次的位置（房間格子） */
+  hx: number;
+  hy: number;
+  mode: "wait" | "stroke" | "held";
+}
+let press: Press | null = null;
+let restTimer: ReturnType<typeof setTimeout> | null = null;
+let liftTimer: ReturnType<typeof setTimeout> | null = null;
+let edgeTimer: ReturnType<typeof setInterval> | null = null;
+let last: PointerEvent | null = null;
+let noClick = false;
+/** 牠知道手放上來了（放開時要告訴牠） */
+let touched = false;
+function touch(h: { x: number; y: number }) {
+  const at = where(h);
+  touched = true;
+  props.k.touchStart(at.region, at.side);
+}
+function letGo() {
+  if (touched) props.k.touchEnd();
+  touched = false;
+}
+
+const clearPress = () => {
+  for (const t of [restTimer, liftTimer]) if (t) clearTimeout(t);
+  restTimer = liftTimer = null;
+};
+
+/** 手指在牠身上的哪裡 */
+function where(h: { x: number; y: number }) {
+  const { w, h: tall } = art.value;
+  const dx = h.x - stripX(props.k.me);
+  const u01 = (dx * props.k.facing.value) / w + 0.5;
+  const v01 = 1 + (h.y - props.k.me.y) / tall;
+  return { region: regionAt(props.k.anim.value?.posture ?? "sit", u01, v01), side: Math.min(1, Math.max(-1, dx / (w / 2))) };
+}
+
+function down(e: PointerEvent) {
+  if (props.editing || press || (e.pointerType === "mouse" && e.button !== 0)) return;
+  e.stopPropagation();
+  emit("press");
+  noClick = false;
+  const h = props.toHouse(e.clientX, e.clientY);
+  press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), hx: h.x, hy: h.y, mode: "wait" };
+  last = e;
+  restTimer = setTimeout(() => {
+    restTimer = null;
+    if (press?.mode === "wait") touch({ x: press.hx, y: press.hy });
+  }, REST_MS);
+  liftTimer = setTimeout(() => {
+    liftTimer = null;
+    if (press?.mode !== "wait" || !props.k.pickUp()) return;
+    press.mode = "held";
+    touched = false;
+    noClick = true;
+    navigator.vibrate?.(12);
+    emit("held", true);
+    follow();
+    // 抱到畫面邊邊停一下：換到隔壁間
+    edgeTimer = setInterval(edge, 350);
+  }, LIFT_MS);
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+function follow() {
+  if (!press || !last) return;
+  const h = props.toHouse(last.clientX, last.clientY);
+  props.k.moveHeld(h.x, h.y + GRIP, h.x - press.hx, h.y - press.hy);
+  press.hx = h.x;
+  press.hy = h.y;
+  if (props.k.mode.value !== "held") cancel();
+}
+
+function edge() {
+  if (press?.mode !== "held" || !last || !canvas.value) return;
+  const r = canvas.value.closest(".pixel-house")?.getBoundingClientRect();
+  if (!r) return;
+  if (last.clientX < r.left + 34) emit("edge", -1);
+  else if (last.clientX > r.right - 34) emit("edge", 1);
+  // 房間滑過去之後手指沒動，牠也要跟在手指下面
+  follow();
+}
+
+function move(e: PointerEvent) {
+  if (!press || e.pointerId !== press.id) return;
+  last = e;
+  if (press.mode === "held") {
+    follow();
+    return;
+  }
+  const dx = e.clientX - press.x0;
+  const dy = e.clientY - press.y0;
+  if (press.mode === "wait") {
+    if (Math.hypot(dx, dy) < SLOP) return;
+    press.mode = "stroke";
+    noClick = true;
+    clearPress();
+  }
+  if (isSwipe(dx, dy, performance.now() - press.t0)) {
+    const from = { x: press.x0, y: press.y0 };
+    cancel();
+    emit("swipe", e, from);
+    return;
+  }
+  // 剛滑出去：先等一下，看是要摸牠還是要換房間
+  if (!touched) {
+    if (performance.now() - press.t0 < 110 && Math.abs(dx) > Math.abs(dy) * 2) return;
+    touch({ x: press.hx, y: press.hy });
+  }
+  const h = props.toHouse(e.clientX, e.clientY);
+  const at = where(h);
+  const inside = Math.abs(h.x - stripX(props.k.me)) < art.value.w * 0.75 && h.y < props.k.me.y + 8 && h.y > props.k.me.y - art.value.h - 8;
+  if (inside) props.k.touchMove(at.region, at.side, Math.hypot(h.x - press.hx, h.y - press.hy));
+  press.hx = h.x;
+  press.hy = h.y;
+}
+
+function up(e: PointerEvent) {
+  if (!press || e.pointerId !== press.id) return;
+  const held = press.mode === "held";
+  finish();
+  if (held) {
+    emit("held", false);
+    emit("drop");
+  } else letGo();
+}
+
+/** 中途作廢（掙脫、變成換房間、元件不見了） */
+function cancel() {
+  if (!press) return;
+  const held = press.mode === "held";
+  finish();
+  if (held) {
+    emit("held", false);
+    if (props.k.mode.value === "held") props.k.putDown();
+  } else letGo();
+}
+
+function finish() {
+  clearPress();
+  if (edgeTimer) clearInterval(edgeTimer);
+  edgeTimer = null;
+  press = null;
+  last = null;
+  window.removeEventListener("pointermove", move);
+  window.removeEventListener("pointerup", up);
+  window.removeEventListener("pointercancel", up);
+}
+
+function click() {
+  if (noClick) {
+    noClick = false;
+    return;
+  }
+  if (!props.editing) emit("tap");
+}
+
+// ===== 小選單 =====
+
+const tricks = computed(() => tricksOf(props.k.kind.value));
+const menuEl = ref<HTMLElement | null>(null);
+/** 選單靠近畫面邊邊時往裡面挪，不會被切掉 */
+const menuLeft = computed(() => {
+  if (!props.screen) return 0;
+  const half = Math.min((menuEl.value?.offsetWidth ?? 230) / 2 + 8, props.screen.w / 2);
+  return Math.min(Math.max(props.screen.x, half), props.screen.w - half) - props.screen.x;
+});
+/** 選單放頭上；牠太靠近上面（窗台）就放腳下 */
+const menuTop = computed(() => (u(props.k.me.y - art.value.h) < 96 ? 10 : top.value - 50));
+const label = computed(() => {
+  const k = props.k;
+  return `${pet.value.name}，${k.label.value}，${k.urge.value ? `點了選牠，再點${k.isDog.value ? "尿布墊" : "貓砂盆"}` : "點了選要做什麼，滑一滑是摸牠"}`;
+});
+</script>
+
+<template>
+  <div class="hp" :class="{ 'is-held': k.mode.value === 'held' }" :style="root">
+    <span v-show="shadow" class="hp-shadow" :style="{ width: `${u(art.w * 0.56)}px`, height: `${u(3)}px` }"></span>
+    <div class="hp-body" :style="body">
+      <canvas ref="canvas" class="hp-canvas" :style="canvasStyle" aria-hidden="true"></canvas>
+      <!-- 在吃飯：碗再疊一個在牠前面，蓋住下巴，看起來是把頭埋進碗裡（跟地上那個碗同一個位置） -->
+      <img
+        v-if="bowl"
+        class="hp-px"
+        :src="bowl.src"
+        :style="{ left: `${u(bowl.x)}px`, top: `${u(bowl.y)}px`, width: `${u(bowl.w)}px`, height: `${u(bowl.h)}px` }"
+        alt=""
+        draggable="false"
+      />
+      <img v-if="zzz" class="hp-px" :src="zzz.src" :style="zzz.style" alt="" draggable="false" />
+      <button class="hp-hit" :style="box" :aria-label="label" @pointerdown="down" @click.stop="click" @contextmenu.prevent></button>
+      <!-- 頭上：想上廁所（驚嘆號）、生病（溫度計）。靜態的圖，不動 -->
+      <img
+        v-if="k.urge.value || k.sick.value"
+        class="hp-px"
+        :class="{ 'is-picked': k.picked.value }"
+        :src="k.urge.value ? icons.urge : icons.sick"
+        :style="{ top: `${top - u(11)}px`, width: `${u(5)}px`, height: `${u(k.urge.value ? 9 : 8)}px`, left: `${-u(2.5)}px` }"
+        alt=""
+        draggable="false"
+      />
+      <div v-if="k.fx.value" :key="`fx-${k.fxKey.value}`" class="hp-fx" :class="`is-${k.fx.value}`" :style="{ top: `${top}px` }" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <span v-if="k.voice.value" :key="`v-${k.fxKey.value}`" class="hp-voice" :class="{ 'is-left': k.facing.value < 0 }" :style="{ top: `${top - 8}px`, '--x': `${u(art.w * 0.3)}px` }" aria-hidden="true">{{ k.voice.value }}</span>
+    </div>
+    <div v-if="menu" ref="menuEl" class="hp-menu" :style="{ top: `${menuTop}px`, left: `${menuLeft}px` }" @pointerdown.stop>
+      <template v-if="menu === 'main'">
+        <button @click.stop="emit('menu', 'care')">照顧</button>
+        <button @click.stop="emit('menu', 'play')">玩</button>
+        <button @click.stop="emit('menu', 'come')">過來</button>
+        <button @click.stop="emit('menu', 'trick')">把戲</button>
+      </template>
+      <template v-else>
+        <button v-for="t in tricks" :key="t.id" :class="{ 'is-locked': pet.affinity < t.affinity }" @click.stop="emit('trick', t)">
+          {{ t.name }}<small v-if="pet.affinity < t.affinity">親密 {{ t.affinity }}</small>
+        </button>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.hp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+
+.hp-body {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+
+.hp-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -62%);
+  background: rgba(59, 42, 38, 0.2);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.hp-canvas,
+.hp-px {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  -webkit-user-drag: none;
+}
+
+.hp-px.is-picked {
+  filter: drop-shadow(0 0 2px #fff1b8);
+}
+
+.hp-hit {
+  position: absolute;
+  /* 外層寬度是 0，不取消 max-width 會被壓扁 */
+  max-width: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+/* 牠很小：點得到的範圍放大到手指好按 */
+.hp-hit::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  min-width: 48px;
+  height: 100%;
+  min-height: 48px;
+  transform: translate(-50%, -50%);
+}
+
+.is-held .hp-hit {
+  cursor: grabbing;
+}
+
+.is-editing .hp-hit {
+  pointer-events: none;
+}
+
+.hp-fx {
+  position: absolute;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.hp-fx span {
+  position: absolute;
+  font-size: 18px;
+  line-height: 1;
+  opacity: 0;
+  animation: hp-float 900ms ease-out forwards;
+}
+
+.hp-fx span::before { content: "♥"; color: #e8627a; text-shadow: 1px 1px 0 #3b2a26; }
+.hp-fx.is-bubble span::before { content: "●"; color: #f2faff; text-shadow: 1px 1px 0 #4f8db8; }
+.hp-fx.is-note span::before { content: "♪"; color: #fbf7ee; }
+.hp-fx.is-annoyed span::before { content: "💢"; text-shadow: none; }
+.hp-fx.is-question span::before { content: "…"; color: #fbf7ee; }
+.hp-fx span:nth-child(1) { left: -22px; top: 0; }
+.hp-fx span:nth-child(2) { left: -4px; top: -14px; animation-delay: 120ms; }
+.hp-fx span:nth-child(3) { left: 14px; top: 2px; animation-delay: 240ms; }
+.hp-fx.is-annoyed span:nth-child(n + 2),
+.hp-fx.is-question span:nth-child(n + 2) { display: none; }
+.hp-fx.is-annoyed span:nth-child(1),
+.hp-fx.is-question span:nth-child(1) { left: 6px; }
+
+.hp-voice {
+  position: absolute;
+  left: var(--x);
+  transform: translate(-50%, -100%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 251, 245, 0.97);
+  color: #3b2a26;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(30, 20, 18, 0.2);
+  pointer-events: none;
+  animation: hp-voice 160ms ease-out;
+}
+
+.hp-voice.is-left {
+  left: calc(var(--x) * -1);
+}
+
+.hp-menu {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  animation: hp-pop 140ms ease-out;
+}
+
+.hp-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 251, 245, 0.97);
+  color: var(--ui-ink, #3b2a26);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: var(--ui-shadow, 0 2px 8px rgba(30, 20, 18, 0.24));
+  cursor: pointer;
+}
+
+.hp-menu button:active {
+  background: #fff1c9;
+}
+
+.hp-menu .is-locked {
+  color: rgba(59, 42, 38, 0.5);
+}
+
+.hp-menu small {
+  font-size: 10px;
+  font-weight: 500;
+}
+
+@keyframes hp-float {
+  0% { opacity: 0; transform: translateY(6px) scale(0.6); }
+  25% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-34px) scale(1); }
+}
+
+@keyframes hp-voice {
+  from { opacity: 0; transform: translate(-50%, -70%) scale(0.7); }
+  to { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+}
+
+@keyframes hp-pop {
+  from { opacity: 0; transform: translateX(-50%) scale(0.8); }
+  to { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-menu,
+  .hp-voice {
+    animation: none;
+  }
+
+  .hp-fx span {
+    animation: none;
+    opacity: 1;
+  }
+}
+</style>

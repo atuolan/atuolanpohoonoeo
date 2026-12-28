@@ -773,8 +773,6 @@ export interface CatActDef {
 
 /** 跳上窗台前、跳下來後站的地方（靠牆的地板） */
 export const PERCH_FLOOR_Y = 162;
-/** 跳一下多久（毫秒） */
-export const CAT_JUMP_MS = 320;
 
 /** 固定位置的事。「蹭他」和「跟著他」的位置是他現在在哪，另外算 */
 export const CAT_ACTS: Record<string, CatActDef> = {
@@ -811,6 +809,14 @@ export const WANDER_SPOTS: Record<RoomId, [number, number][]> = {
   living: [[20, 172], [62, 198], [80, 172], [120, 274], [40, 278]],
   bedroom: [[20, 170], [84, 172], [108, 196], [76, 206], [70, 276]],
   bath: [[40, 180], [85, 195], [50, 212], [55, 276], [98, 272]],
+};
+
+/** 你叫牠過來時站的地方：每間最空的那塊地板 */
+export const FRONT_SPOTS: Record<RoomId, [number, number]> = {
+  kitchen: [62, 268],
+  living: [64, 202],
+  bedroom: [62, 266],
+  bath: [66, 218],
 };
 
 /** 到處逛去哪：四間裡挑一間（現在這間的機會只有別間的一半），再挑那間的一個地方 */
@@ -962,13 +968,6 @@ export function catDwellMs(act: string, rand: () => number = Math.random, calm =
   return calm ? base * 4 : base;
 }
 
-/** 走路速度（房間格子／秒）：比他快一點 */
-export const CAT_SPEED = 38;
-/** 雪貂：短距離慢慢走、長距離（或跨房間）用跑的 */
-export const FERRET_SPEED = 30;
-export const FERRET_RUN_SPEED = 72;
-/** 這段路超過幾格就用跑的 */
-export const FERRET_RUN_OVER = 50;
 
 // ===== 狗：散步 =====
 

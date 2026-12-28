@@ -11,10 +11,14 @@ import { CHAT_UNREAD_CHANGED_EVENT, loadAllChats, loadChatsByCharacter, resolveP
 import { loadDateSession } from "@/services/dateOuting";
 import { useCharactersStore } from "@/stores";
 import { useHomeBadgesStore } from "@/stores/homeBadges";
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
 import { pixelSvg } from "./pixelArt";
 import HouseCatSheet from "./HouseCatSheet.vue";
+import HousePet from "./HousePet.vue";
+import HousePetToy from "./HousePetToy.vue";
+import { createPetClock } from "./petAnim/clock";
+import type { TrickDef } from "./petMood";
 import {
   awayUntil,
   BOWL_ART,
@@ -23,10 +27,12 @@ import {
   cagedPose,
   catLevels,
   catListless,
+  FRONT_SPOTS,
   gliderOut,
+  hungryBelow,
   SPECIES_COLORS,
+  WANDER_SPOTS,
   type CatCare,
-  type CatPose,
   type PetColor,
   type PetSpecies,
 } from "./houseCat";
@@ -41,8 +47,6 @@ import {
   cageSprite,
   cageTopRow,
   DOG_BOWL_PALETTE,
-  FERRET_DANCE,
-  FERRET_RUN,
   PAD_ART,
   STASH_ART,
   walkerArt,
@@ -61,6 +65,7 @@ import {
   MESS_BY_ID,
   PAD_SPOT,
   roams,
+  SPECIES_INFO,
   STASH_BY_ID,
   type MessKind,
 } from "./petHome";
@@ -625,6 +630,10 @@ const dirtImages = Object.fromEntries(Object.entries(DIRT_ART).map(([k, a]) => [
 
 // ===== 寵物（貓狗最多三隻、倉鼠最多三隻；用品、貓砂盆、便便、看醫生、散步在 usePetHome） =====
 const pets = usePetHome({ notify: play.showNotice });
+/** 系統設定「減少動態」：寵物換姿勢不播過場、不做小動作 */
+const still = ref(typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+/** 全部寵物共用的一個時鐘（只排一個計時器，看不到的不算） */
+const petClock = createPetClock();
 const catDeps = {
   scene,
   calm: computed(() => state.calm),
@@ -641,6 +650,8 @@ const catDeps = {
     persist();
   },
   notify: play.showNotice,
+  pack: () => kitties,
+  still,
 };
 /** 會在家裡走的（貓、狗）照領養的順序排；倉鼠住籠子，不在這裡 */
 const walkerIds = computed(() => pets.home.value.cats.filter(roams).map((c) => c.id));
@@ -712,79 +723,212 @@ function onPadTap() {
     openCatSheet("supplies");
   } else play.showNotice(`狗想上廁所時，點牠再點這裡（尿布墊還有 ${n} 片）`);
 }
-function onCatTap(k: HouseCat) {
-  if (editMode.value || !k.cat.value) return;
-  if (k.tap()) return;
-  openCatSheet(k.cat.value.id);
+
+// ----- 直接跟牠互動：點了冒小選單、抱起來放到別處、玩玩具 -----
+
+/** 牠頭上的小選單 */
+const petMenu = ref<{ id: string; mode: "main" | "trick" } | null>(null);
+/** 手指放下去之前選單是不是就開著（再點一次是收起來） */
+let menuWas = "";
+/** 正在被抱著的那隻 */
+const heldPet = shallowRef<HouseCat | null>(null);
+/** 正在玩的那隻、提示 */
+const toyPet = shallowRef<HouseCat | null>(null);
+const toyHint = ref("");
+const toyRef = ref<InstanceType<typeof HousePetToy> | null>(null);
+
+/** 選單開著、抱著、在玩：左右箭頭先收起來（會蓋到選單，也會不小心點到） */
+const petBusy = computed(() => !!(petMenu.value || heldPet.value || toyPet.value));
+
+/** 螢幕上的點 → 橫條上的房間格子 */
+function toHouse(clientX: number, clientY: number) {
+  const r = root.value?.getBoundingClientRect();
+  return { x: (clientX - (r?.left ?? 0) - stripOffset.value + scrollX.value) / s.value, y: (clientY - (r?.top ?? 0)) / s.value };
+}
+/** 你面前：那間空著的地板（家具搬過去擋住了就換一個地方） */
+function frontSpot(room: RoomId = STRIP_ROOMS[viewIdx.value], dx = 0): { room: RoomId; x: number; y: number } {
+  const blocked = ([x, y]: [number, number]) =>
+    roomItems.value[room].some((i) => i.depth > 0 && x > i.px - 8 && x < i.px + i.w + 8 && y > i.py + 6 && y < i.py + i.h + 2);
+  const [x, y] = [FRONT_SPOTS[room], ...WANDER_SPOTS[room]].find((p) => !blocked(p)) ?? FRONT_SPOTS[room];
+  return { room, x: Math.min(Math.max(x + dx, 16), ROOM_W - 16), y };
 }
 
-/** 貓走路換腳（跟他共用同一個計時器，只在有誰在走路時跑） */
-const catFrame = ref(0);
-/** 雪貂彈著跑：換腳快一倍（同一個計時器，每一格都換） */
-const fastFrame = ref(0);
+function onPetPress(k: HouseCat) {
+  menuWas = petMenu.value?.id === k.catId.value ? k.catId.value! : "";
+  petMenu.value = null;
+  play.closeMenu();
+}
+function onPetTap(k: HouseCat) {
+  const c = k.cat.value;
+  if (editMode.value || !c || k.tap()) return;
+  k.react();
+  if (menuWas !== c.id) petMenu.value = { id: c.id, mode: "main" };
+  menuWas = "";
+}
+function onPetMenu(k: HouseCat, what: "care" | "play" | "come" | "trick") {
+  const c = k.cat.value;
+  if (!c) return;
+  if (what === "trick") {
+    petMenu.value = { id: c.id, mode: "trick" };
+    return;
+  }
+  petMenu.value = null;
+  if (what === "care") openCatSheet(c.id);
+  else if (what === "come") {
+    if (!k.come(frontSpot()) && k.listless.value) play.showNotice(`${c.name}沒精神，不想動`);
+  } else startToy(k);
+}
+function onPetTrick(k: HouseCat, t: TrickDef) {
+  const c = k.cat.value;
+  if (!c) return;
+  if (c.affinity < t.affinity) {
+    play.showNotice(`${c.name}還不會「${t.name}」，親密度到 ${t.affinity} 才肯做（現在 ${Math.floor(c.affinity)}）`);
+    k.react();
+    return;
+  }
+  petMenu.value = null;
+  if (k.listless.value) play.showNotice(`${c.name}沒精神，先照顧一下吧`);
+  else k.trick(t.id);
+}
+
+/** 抱著牠的時候可以放的地方 */
+interface DropZone {
+  id: "wash" | "eat" | "toilet";
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+const dropZones = computed<DropZone[]>(() => {
+  const k = heldPet.value;
+  const c = k?.cat.value;
+  if (!k || !c) return [];
+  const at = (spot: { room: RoomId; x: number; y: number }, art: string[]) => ({ x: stripX(spot), y: spot.y, w: art[0].length, h: art.length });
+  const tub = roomItems.value.bath.find((i) => i.id === "bathtub");
+  const bowl = c.species === "dog" ? DOG_BOWL_SPOT : c.species === "ferret" ? FERRET_BOWL_SPOT : BOWL_SPOT;
+  return [
+    { id: "eat", label: "吃飯", ...at(bowl, BOWL_ART.empty) },
+    c.species === "dog" ? { id: "toilet", label: "上廁所", ...at(PAD_SPOT, PAD_ART.ready.rows) } : { id: "toilet", label: "上廁所", ...at(LITTER_SPOT, LITTER_ART.clean.rows) },
+    ...(tub ? [{ id: "wash" as const, label: "洗澡", x: stripX({ room: "bath", x: tub.px }), y: tub.py, w: tub.w, h: tub.h }] : []),
+  ];
+});
+/** 現在在哪一個上面 */
+const dropOn = computed(() => {
+  const k = heldPet.value;
+  if (!k) return null;
+  const x = stripX(k.me);
+  const y = k.me.y - k.lift.value - 5;
+  return dropZones.value.find((z) => x > z.x - 7 && x < z.x + z.w + 7 && y > z.y - 9 && y < z.y + z.h + 9) ?? null;
+});
+/** 放手的時候在哪一個上面（heldPet 清掉之後就算不出來了，先記著） */
+let droppedOn: DropZone | null = null;
+function onPetHeld(k: HouseCat, on: boolean) {
+  if (!on) droppedOn = dropOn.value;
+  heldPet.value = on ? k : null;
+}
+function onPetEdge(dir: -1 | 1) {
+  const to = viewIdx.value + dir;
+  if (to >= 0 && to < STRIP_ROOMS.length && maxScroll.value > 2) scrollToRoom(to, 320);
+}
+function onPetDrop(k: HouseCat) {
+  const zone = droppedOn;
+  const c = k.cat.value;
+  if (!c) return;
+  const no = (why: string) => {
+    play.showNotice(why);
+    return false;
+  };
+  k.putDown(() => {
+    if (!zone) return false;
+    if (zone.id === "wash") {
+      const why = k.care("wash");
+      return why ? no(why) : true;
+    }
+    if (zone.id === "eat") {
+      const food = SPECIES_INFO[c.species].food;
+      if (pets.home.value.stock[food] <= 0) return no("碗裡沒有飼料了，買一點吧");
+      if (catLevels(c, Date.now()).food >= hungryBelow(c.species)) return no(`${c.name}還不餓`);
+      k.goTo("eat");
+      return true;
+    }
+    return k.guideToBox() || no(`${c.name}現在不想上廁所`);
+  });
+}
+
+/** 開始玩：滑到那一間、拿出玩具 */
+function startToy(k: HouseCat) {
+  const c = k.cat.value;
+  if (!c || toyPet.value) return;
+  if (!k.playStart()) {
+    play.showNotice(k.listless.value ? `${c.name}沒精神，不想玩` : `${c.name}正在忙，等一下再玩`);
+    return;
+  }
+  menuOpen.value = false;
+  scrollToRoom(stripIndex(k.me.room));
+  toyPet.value = k;
+}
+function endToy(score: number) {
+  const k = toyPet.value;
+  toyPet.value = null;
+  const c = k?.cat.value;
+  if (!k || !c) return;
+  if (!score) return;
+  const why = pets.care(c.id, "play");
+  k.refreshLevels();
+  play.showNotice(why ?? `${c.name}玩得很開心，心情變好了`);
+}
+
+/** 牠或要去的地方在畫面上（走出畫面的路上還看得到，要繼續畫） */
+function petOnScreen(k: HouseCat): boolean {
+  const on = (at: { room: RoomId; x: number }) => {
+    const x = u(stripX(at)) + stripOffset.value - scrollX.value;
+    return x > -50 && x < stageW.value + 50;
+  };
+  return on(k.me) || (!!k.leaving.value && on(k.leaving.value));
+}
+/** 在他前面（比較靠近畫面）就蓋住他和家具；在他後面就被蓋住 */
+const petInFront = (k: HouseCat) => !isHome.value || k.me.y >= meDepth.value || k.me.room !== life.me.room;
+
+/** 點了房間裡的某個地方：附近的寵物轉頭看一下 */
+function petsLook(clientX: number, clientY: number) {
+  if (!walkerIds.value.length) return;
+  const h = toHouse(clientX, clientY);
+  for (const k of kitties) {
+    if (k.cat.value && !k.away.value && k.mode.value === "free" && !k.walking.value && !k.listless.value && petOnScreen(k) && Math.random() < 0.7) k.lookAt(h.x, h.y, 1800);
+  }
+}
+
+/** 有人回來了：最近的、醒著的寵物跑去迎接 */
+function greetAt(spot: { room: RoomId; x: number; y: number }, him: boolean) {
+  if (document.hidden || guideOpen.value || toyPet.value) return;
+  const dist = (k: HouseCat) => Math.abs(stripX(k.me) - stripX(spot));
+  const [first, second] = kitties.filter((k) => k.canGreet()).sort((a, b) => dist(a) - dist(b));
+  first?.greet(spot, him);
+  // 狗一定會跟著湊熱鬧
+  if (second?.isDog.value) second.greet({ ...spot, x: Math.min(ROOM_W - 14, Math.max(14, spot.x + (spot.x > ROOM_W / 2 ? -26 : 26))) }, him);
+}
+let greetTimer: ReturnType<typeof setTimeout> | null = null;
+function greetSoon(ms: number, him: boolean) {
+  if (greetTimer) clearTimeout(greetTimer);
+  greetTimer = setTimeout(() => {
+    greetTimer = null;
+    if (him) {
+      if (isHome.value) greetAt({ room: life.me.room, x: Math.min(Math.max(life.me.x + (life.me.x > ROOM_W / 2 ? -16 : 16), 12), ROOM_W - 12), y: Math.min(life.me.y + 4, 272) }, true);
+    } else greetAt(frontSpot(), false);
+  }, ms);
+}
+watch(isHome, (v, was) => {
+  if (v && was === false && started) greetSoon(900, true);
+});
+
 const catSheetOpen = ref(false);
 const catSheetFocus = ref<string | null>(null);
 const catMessage = ref("");
 const catBusy = ref(false);
 const catNow = ref(Date.now());
 
-/** 每種花色的圖（用到才畫）。每個姿勢都先放著、只顯示一張：換姿勢時不用臨時解碼圖片（會卡一下） */
-const catImageCache = new Map<string, Record<CatPose, string>>();
-function catImages(species: PetSpecies, color: PetColor): Record<CatPose, string> {
-  const key = `${species}:${color}`;
-  let imgs = catImageCache.get(key);
-  if (!imgs) {
-    const palette = SPECIES_COLORS[species][color]?.palette ?? {};
-    imgs = Object.fromEntries(Object.entries(walkerArt(species, color).art).map(([pose, rows]) => [pose, pixelSvg(rows, palette)])) as Record<CatPose, string>;
-    catImageCache.set(key, imgs);
-  }
-  return imgs;
-}
 const iconImages = Object.fromEntries(Object.entries(ICON_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<keyof typeof ICON_ART, string>;
-
-function catOnScreen(k: HouseCat): boolean {
-  const x = u(stripX(k.me)) + stripOffset.value - scrollX.value;
-  return x > -40 && x < stageW.value + 40;
-}
-function catStyle(k: HouseCat) {
-  return {
-    transform: `translate3d(${u(stripX(k.me))}px, ${u(k.me.y)}px, 0)`,
-    transition: `transform ${k.moveMs.value}ms linear`,
-    // 在他前面（比較靠近畫面）就蓋住他和家具；在他後面就被蓋住
-    zIndex: !isHome.value || k.me.y >= meDepth.value || k.me.room !== life.me.room ? 4 : 2,
-  };
-}
-/** 雪貂舞的兩張圖（跳起來、翻肚打滾），照花色畫 */
-const ferretDanceCache = new Map<string, Record<keyof typeof FERRET_DANCE, string>>();
-function ferretDanceImages(color: PetColor) {
-  let imgs = ferretDanceCache.get(color);
-  if (!imgs) {
-    const palette = SPECIES_COLORS.ferret[color]?.palette ?? {};
-    imgs = { "dance-a": pixelSvg(FERRET_DANCE["dance-a"], palette), "dance-b": pixelSvg(FERRET_DANCE["dance-b"], palette) };
-    ferretDanceCache.set(color, imgs);
-  }
-  return imgs;
-}
-/** 雪貂跑步 8 張，照花色畫（先全部放著、只顯示一張） */
-const ferretRunCache = new Map<string, string[]>();
-function ferretRunImages(color: PetColor): string[] {
-  let imgs = ferretRunCache.get(color);
-  if (!imgs) {
-    const palette = SPECIES_COLORS.ferret[color]?.palette ?? {};
-    imgs = FERRET_RUN.map((rows) => pixelSvg(rows, palette));
-    ferretRunCache.set(color, imgs);
-  }
-  return imgs;
-}
-/** 雪貂正在跳舞（開心、被逗的時候） */
-const ferretDancing = (k: HouseCat) => k.cat.value?.species === "ferret" && k.hop.value;
-
-/** 圖的大小（狗比貓大一點）：腳底在 (0, 0) */
-function catBox(species: PetSpecies, color?: PetColor) {
-  const { w, h } = walkerArt(species, color);
-  return { width: `${u(w)}px`, height: `${u(h)}px`, left: `${-u(w / 2)}px`, top: `${-u(h)}px` };
-}
-const spriteH = (k: HouseCat) => walkerArt(k.cat.value?.species ?? "cat", k.cat.value?.color).h;
 
 /** 飼料碗：有養貓才放；有貓糧時碗裡是滿的 */
 const bowlImages = { empty: pixelSvg(BOWL_ART.empty, BOWL_PALETTE), full: pixelSvg(BOWL_ART.full, BOWL_PALETTE) };
@@ -794,53 +938,15 @@ const bowlStyle = computed(() => ({
   width: `${u(BOWL_ART.empty[0].length)}px`,
   height: `${u(BOWL_ART.empty.length)}px`,
 }));
-/** 貓、狗站在自己的碗後面低頭吃（雪貂的吃飯圖頭沒埋進去，不用） */
-const catAtBowl = (k: HouseCat) => {
+/** 貓、狗站在自己的碗後面低頭吃：碗再疊一個在牠前面，位置照牠的腳底算（雪貂的頭沒埋進去，不用） */
+function petBowl(k: HouseCat) {
   const sp = k.cat.value?.species;
-  return (sp === "cat" || sp === "dog") && k.act.value === "eat" && !k.walking.value && k.me.room === BOWL_SPOT.room;
-};
-/** 疊在牠前面的那個碗：位置照牠的腳底算，跟地上那個碗重疊 */
-function catBowlStyle(k: HouseCat) {
-  const spot = k.isDog.value ? DOG_BOWL_SPOT : BOWL_SPOT;
-  return {
-    left: `${u(spot.x - k.me.x)}px`,
-    top: `${u(spot.y - k.me.y)}px`,
-    width: `${u(BOWL_ART.empty[0].length)}px`,
-    height: `${u(BOWL_ART.empty.length)}px`,
-  };
-}
-/** 疊在前面的碗用哪張圖（跟地上那個一樣：有飼料就是滿的） */
-function catBowlSrc(k: HouseCat) {
-  if (k.isDog.value) return pets.home.value.stock.dogFood > 0 ? dogBowlImages.full : dogBowlImages.empty;
-  return pets.home.value.stock.kibble > 0 ? bowlImages.full : bowlImages.empty;
-}
-
-/** 貓、狗睡覺時頭上的 zZ：疊在外面、不跟著左右翻（Z 才不會反過來），顏色跟牠的外框一樣；靜態的圖，不動 */
-const zzzCache = new Map<string, string>();
-function zzzImage(k: HouseCat): string {
-  const c = k.cat.value!;
-  const key = `${c.species}:${c.color}`;
-  let src = zzzCache.get(key);
-  if (!src) {
-    const o = SPECIES_COLORS[c.species][c.color]?.palette.o ?? "#281D1D";
-    src = pixelSvg(walkerArt(c.species, c.color).zzz?.rows ?? [], { o });
-    zzzCache.set(key, src);
-  }
-  return src;
-}
-const showZzz = (k: HouseCat) => !!k.cat.value && !!walkerArt(k.cat.value.species, k.cat.value.color).zzz && !k.walking.value && k.poseAt(0) === "sleep";
-function zzzStyle(k: HouseCat) {
-  const { art, w, h, zzz } = walkerArt(k.cat.value!.species, k.cat.value!.color);
-  const gridW = art.sleep[0].length;
-  const cell = w / gridW;
-  const s = zzz!.spot;
-  const x = k.facing.value < 0 ? gridW - s.x - s.w : s.x;
-  return {
-    left: `${u(-w / 2 + x * cell)}px`,
-    top: `${u(-h + s.y * cell)}px`,
-    width: `${u(s.w * cell)}px`,
-    height: `${u(s.h * cell)}px`,
-  };
+  if ((sp !== "cat" && sp !== "dog") || k.act.value !== "eat" || k.walking.value || k.me.room !== BOWL_SPOT.room) return null;
+  const spot = sp === "dog" ? DOG_BOWL_SPOT : BOWL_SPOT;
+  const stock = pets.home.value.stock;
+  const imgs = sp === "dog" ? dogBowlImages : bowlImages;
+  const full = (sp === "dog" ? stock.dogFood : stock.kibble) > 0;
+  return { src: full ? imgs.full : imgs.empty, x: spot.x - k.me.x, y: spot.y - k.me.y, w: BOWL_ART.empty[0].length, h: BOWL_ART.empty.length };
 }
 
 /** 狗碗：在貓碗右邊，藍色 */
@@ -1360,7 +1466,7 @@ const steam = computed(() => {
 });
 
 const bubbleText = computed(() => {
-  if (play.menuOpen.value) return "";
+  if (play.menuOpen.value || toyPet.value) return "";
   if (play.say.value) return play.say.value;
   if (unread.value > 0) return `💬 ${unread.value > 99 ? "99+" : unread.value}`;
   if (life.walking.value) return "";
@@ -1452,7 +1558,7 @@ const todoIcons = computed<Record<TodoIcon, string>>(() => ({
   urge: iconImages.urge,
   poop: messImages.poop,
   litter: litterImages.dirty,
-  walk: catImages("dog", "brown")["walk-a"],
+  walk: pixelSvg(walkerArt("dog", "brown").art["walk-a"], SPECIES_COLORS.dog.brown?.palette ?? {}),
   cage: cageImages.front,
   supply: bowlImages.empty,
   dirt: dirtImages.dust,
@@ -1636,6 +1742,8 @@ const editMode = ref(false);
 const dragging = ref<string | null>(null);
 
 function enterEdit() {
+  toyRef.value?.finish();
+  petMenu.value = null;
   editMode.value = true;
   menuOpen.value = false;
   sheetOpen.value = false;
@@ -1679,12 +1787,14 @@ let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClick = false;
 
 /** 蓋在房間上的面板（全部 App、衣櫃、擺件商店、側邊選單）：在上面滑不要帶動房間 */
-const OVERLAY_SELECTOR = ".ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs";
+const OVERLAY_SELECTOR = ".ph-edit-bar, .ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs";
 
 function onPointerDown(e: PointerEvent) {
   if (ptr || (e.pointerType === "mouse" && e.button !== 0)) return;
   if (!(e.target as HTMLElement | null)?.closest?.(".ph-me-hit, .ph-me-menu")) play.closeMenu();
+  petMenu.value = null;
   if ((e.target as HTMLElement | null)?.closest?.(OVERLAY_SELECTOR)) return;
+  if (!editMode.value) petsLook(e.clientX, e.clientY);
   stopAnim();
   ptr = {
     id: e.pointerId,
@@ -1717,6 +1827,18 @@ function onPointerDown(e: PointerEvent) {
       }
     }, 550);
   }
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+}
+
+/** 從寵物身上快速滑出去：接手變成左右換房間 */
+function onPetSwipe(e: PointerEvent, from: { x: number; y: number }) {
+  if (ptr || editMode.value) return;
+  stopAnim();
+  const dx = e.clientX - from.x;
+  ptr = { id: e.pointerId, startX: from.x, startY: from.y, startScroll: scrollX.value, startIdx: viewIdx.value, lastX: e.clientX, lastT: performance.now(), vel: dx / 130, moved: true };
+  scrollX.value = clampScroll(ptr.startScroll - dx);
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
@@ -1858,32 +1980,24 @@ function onNativeScroll(e: Event) {
 let statusTimer: ReturnType<typeof setInterval> | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 
-/** 換腳的計時器：只在他走路時開著，站著不動時不空轉 */
+/** 他換腳的計時器：只在他走路時開著，站著不動時不空轉（寵物在 petClock） */
 function syncFrameTimer() {
-  const want = timersOn && (life.walking.value || kitties.some((k) => k.walking.value));
-  if (want && !frameTimer) {
-    frameTimer = setInterval(() => {
-      if (life.walking.value) frame.value++;
-      // 貓的腳步慢一半（每 220 毫秒換一格）
-      if (kitties.some((k) => k.walking.value)) {
-        fastFrame.value++;
-        if (++catTick % 2 === 0) catFrame.value++;
-      }
-    }, 110);
-  }
+  const want = timersOn && life.walking.value;
+  if (want && !frameTimer) frameTimer = setInterval(() => frame.value++, 110);
   else if (!want && frameTimer) {
     clearInterval(frameTimer);
     frameTimer = null;
   }
 }
 let timersOn = false;
-let catTick = 0;
 let clockTicks = 0;
-watch(() => life.walking.value || kitties.some((k) => k.walking.value), syncFrameTimer);
+watch(life.walking, syncFrameTimer);
 
 function startTimers() {
   stopTimers();
   timersOn = true;
+  petClock.start();
+  petClock.wake();
   syncFrameTimer();
   clockTimer = setInterval(() => {
     now.value = new Date();
@@ -1895,6 +2009,7 @@ function startTimers() {
 
 function stopTimers() {
   timersOn = false;
+  petClock.stop();
   if (frameTimer) clearInterval(frameTimer);
   if (statusTimer) clearInterval(statusTimer);
   if (clockTimer) clearInterval(clockTimer);
@@ -1905,6 +2020,7 @@ function stopTimers() {
 function onVisibilityChange() {
   if (document.hidden) {
     life.pause();
+    petMenu.value = heldPet.value = null;
     for (const k of kitties) k.pause();
     pets.flush();
     play.reset();
@@ -1953,7 +2069,11 @@ onMounted(async () => {
   if (!state.guideSeen) guideOpen.value = true;
   started = true;
   if (document.hidden) life.pause();
-  else startTimers();
+  else {
+    startTimers();
+    // 你回來了：有寵物跑過來打招呼
+    greetSoon(1200, false);
+  }
 });
 
 onUnmounted(() => {
@@ -1963,6 +2083,7 @@ onUnmounted(() => {
   resizeObs?.disconnect();
   stopTimers();
   if (walkTimer) clearTimeout(walkTimer);
+  if (greetTimer) clearTimeout(greetTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   if (longPressTimer) clearTimeout(longPressTimer);
   window.removeEventListener(CHAT_UNREAD_CHANGED_EVENT, onChatEvent);
@@ -2329,73 +2450,45 @@ function labelStyle(room: RoomId, it: RenderItem) {
         </button>
       </template>
 
-      <!-- 貓：點了打開照顧牠的面板；想上廁所時點了是「選牠」 -->
+      <!-- 抱著牠的時候可以放的地方 -->
+      <div
+        v-for="z in dropZones"
+        :key="z.id"
+        class="ph-drop"
+        :class="{ 'is-on': dropOn?.id === z.id }"
+        :style="{ left: `${u(z.x - 3)}px`, top: `${u(z.y - 3)}px`, width: `${u(z.w + 6)}px`, height: `${u(z.h + 6)}px` }"
+        aria-hidden="true"
+      >
+        <span>{{ z.label }}</span>
+      </div>
+
+      <!-- 會走的寵物：點了冒小選單、滑是摸、按住抱起來；想上廁所時點了是「選牠」 -->
       <template v-if="loaded">
         <template v-for="(k, slot) in kitties" :key="`cat-${slot}`">
-          <div
+          <HousePet
             v-if="k.cat.value && !k.away.value"
-            class="ph-cat"
-            :class="{ 'is-offscreen': !catOnScreen(k) }"
-            :style="catStyle(k)"
-          >
-            <div
-              class="ph-cat-sprite"
-              :class="k.hop.value ? (k.cat.value.species === 'ferret' ? 'is-dance' : 'is-hop') : ''"
-              :style="{ ...catBox(k.cat.value.species, k.cat.value.color), transform: k.facing.value < 0 ? 'scaleX(-1)' : undefined }"
-            >
-              <img
-                v-for="(src, pose) in catImages(k.cat.value.species, k.cat.value.color)"
-                v-show="!ferretDancing(k) && pose === k.poseAt(k.cat.value.species === 'ferret' ? fastFrame : catFrame)"
-                :key="pose"
-                :src="src"
-                alt=""
-                draggable="false"
-              />
-              <!-- 雪貂跑步 8 張、雪貂舞 2 張都先放著（不顯示），換的時候不用臨時解碼 -->
-              <template v-if="k.cat.value.species === 'ferret'">
-                <img
-                  v-for="(src, n) in ferretRunImages(k.cat.value.color)"
-                  v-show="k.poseAt(fastFrame) === 'run' && n === fastFrame % 8"
-                  :key="`run-${n}`"
-                  :src="src"
-                  alt=""
-                  draggable="false"
-                />
-                <img v-show="ferretDancing(k)" :src="ferretDanceImages(k.cat.value.color)['dance-a']" class="ph-flip-a" alt="" draggable="false" />
-                <img v-show="ferretDancing(k)" :src="ferretDanceImages(k.cat.value.color)['dance-b']" class="ph-flip-b" alt="" draggable="false" />
-              </template>
-            </div>
-            <!-- 貓、狗在吃飯：碗再疊一個在牠前面，蓋住下巴，看起來是把頭埋進碗裡（跟地上那個碗同一個位置） -->
-            <img
-              v-if="catAtBowl(k)"
-              class="ph-cat-bowl"
-              :src="catBowlSrc(k)"
-              :style="catBowlStyle(k)"
-              alt=""
-              draggable="false"
-            />
-            <img v-if="showZzz(k)" class="ph-cat-bowl" :src="zzzImage(k)" :style="zzzStyle(k)" alt="" draggable="false" />
-            <button
-              class="ph-cat-hit"
-              :style="catBox(k.cat.value.species, k.cat.value.color)"
-              :aria-label="`${k.cat.value.name}，${k.label.value}，${k.urge.value ? `點了選牠，再點${k.isDog.value ? '尿布墊' : '貓砂盆'}` : '點了照顧牠'}`"
-              @click.stop="onCatTap(k)"
-            ></button>
-            <!-- 頭上：想上廁所（驚嘆號）、生病（溫度計）。靜態的圖，不動 -->
-            <img
-              v-if="k.urge.value || k.sick.value"
-              class="ph-cat-icon"
-              :class="{ 'is-picked': k.picked.value }"
-              :src="k.urge.value ? iconImages.urge : iconImages.sick"
-              :style="{ top: `${-u(spriteH(k)) - u(11)}px`, width: `${u(5)}px`, height: `${u(k.urge.value ? 9 : 8)}px`, left: `${-u(2.5)}px` }"
-              alt=""
-              draggable="false"
-            />
-            <div v-if="k.fx.value" :key="k.fxKey.value" class="ph-fx ph-cat-fx" :class="`is-${k.fx.value}`" :style="{ top: `${-u(spriteH(k))}px` }" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-          </div>
+            :k="k"
+            :clock="petClock"
+            :s="s"
+            :visible="petOnScreen(k)"
+            :front="petInFront(k)"
+            :editing="editMode"
+            :bowl="petBowl(k)"
+            :icons="iconImages"
+            :menu="petMenu?.id === k.catId.value ? petMenu!.mode : null"
+            :screen="petMenu?.id === k.catId.value ? { x: u(stripX(k.me)) + stripOffset - scrollX, w: stageW } : null"
+            :to-house="toHouse"
+            @press="onPetPress(k)"
+            @tap="onPetTap(k)"
+            @swipe="onPetSwipe"
+            @held="onPetHeld(k, $event)"
+            @edge="onPetEdge"
+            @drop="onPetDrop(k)"
+            @menu="onPetMenu(k, $event)"
+            @trick="onPetTrick(k, $event)"
+          />
         </template>
+        <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" @hint="toyHint = $event" @end="endToy" />
       </template>
 
       <!-- 他留給你的東西：點了收下 -->
@@ -2420,8 +2513,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
     <!-- 介面 -->
     <div class="ph-ui">
       <!-- 左右換房間 -->
-      <button v-if="canLeft" class="ph-arrow is-left" :aria-label="`去${ROOM_NAMES[STRIP_ROOMS[Math.max(0, viewIdx - 1)]]}`" @click="scrollToRoom(Math.max(0, viewIdx - 1))">◀</button>
-      <button v-if="canRight" class="ph-arrow is-right" :aria-label="`去${ROOM_NAMES[STRIP_ROOMS[Math.min(STRIP_ROOMS.length - 1, viewIdx + 1)]]}`" @click="scrollToRoom(Math.min(STRIP_ROOMS.length - 1, viewIdx + 1))">▶</button>
+      <button v-if="canLeft && !petBusy" class="ph-arrow is-left" :aria-label="`去${ROOM_NAMES[STRIP_ROOMS[Math.max(0, viewIdx - 1)]]}`" @click="scrollToRoom(Math.max(0, viewIdx - 1))">◀</button>
+      <button v-if="canRight && !petBusy" class="ph-arrow is-right" :aria-label="`去${ROOM_NAMES[STRIP_ROOMS[Math.min(STRIP_ROOMS.length - 1, viewIdx + 1)]]}`" @click="scrollToRoom(Math.min(STRIP_ROOMS.length - 1, viewIdx + 1))">▶</button>
 
       <!-- 房間列：他在哪間有小紅牌 -->
       <div class="ph-tabs">
@@ -2475,6 +2568,11 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <span class="ph-edit-text">{{ hint }}</span>
         <button class="ph-edit-btn" @click="resetRoom">還原這間</button>
         <button class="ph-edit-btn is-primary" @click="finishEdit">完成</button>
+      </div>
+      <!-- 在玩、抱著牠：下面換成怎麼玩 -->
+      <div v-else-if="toyPet || heldPet" class="ph-edit-bar">
+        <span class="ph-edit-text" aria-live="polite">{{ toyPet ? toyHint : dropOn ? `放手：${dropOn.label}` : "拖到浴缸、碗、貓砂盆上再放手；拖到邊邊會換房間" }}</span>
+        <button v-if="toyPet" class="ph-edit-btn is-primary" @click="toyRef?.finish()">不玩了</button>
       </div>
       <template v-else>
         <!-- 他在哪、在做什麼：在房間列下面；他不在畫面上時點了滑過去。待辦打開時藏起來（會蓋到面板，待辦裡也有寫） -->
@@ -2778,97 +2876,38 @@ function labelStyle(room: RoomId, it: RenderItem) {
   transform: translate(-50%, -50%);
 }
 
-/* 貓 */
-.ph-cat {
+/* 抱著寵物的時候：可以放的地方 */
+.ph-drop {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  will-change: transform;
-}
-
-.ph-cat-sprite {
-  position: absolute;
+  z-index: 5;
+  border: 2px dashed rgba(255, 241, 184, 0.95);
+  border-radius: 10px;
+  background: rgba(232, 163, 61, 0.14);
   pointer-events: none;
 }
 
-.ph-cat-sprite img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  -webkit-user-drag: none;
-}
-
-.ph-cat-bowl {
-  position: absolute;
-  pointer-events: none;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  -webkit-user-drag: none;
-}
-
-.ph-cat-sprite.is-hop {
-  animation: ph-cat-hop 520ms steps(2, jump-none) infinite;
-}
-
-/* 雪貂舞：跳起來、翻肚打滾兩張輪流，整隻往旁邊蹦、跳回來（只動 translate 和 opacity，不影響左右翻） */
-.ph-cat-sprite.is-dance {
-  animation: ph-ferret-dance 900ms steps(6, jump-none) infinite;
-}
-
-.ph-cat-sprite.is-dance .ph-flip-b {
-  opacity: 0;
-}
-
-.ph-cat-sprite.is-dance .ph-flip-a {
-  animation: ph-flip-a 600ms steps(1, end) infinite;
-}
-
-.ph-cat-sprite.is-dance .ph-flip-b {
-  animation: ph-flip-b 600ms steps(1, end) infinite;
-}
-
-@keyframes ph-ferret-dance {
-  0%, 100% { translate: 0 0; }
-  20% { translate: -4px -6px; }
-  40% { translate: -8px 0; }
-  60% { translate: -4px -5px; }
-  80% { translate: 0 0; }
-  90% { translate: 2px -3px; }
-}
-
-.ph-cat-hit {
-  position: absolute;
-  /* 同 .ph-me-hit：外層寬度是 0，不取消 max-width 會被壓扁 */
-  max-width: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-/* 貓很小：點得到的範圍放大到手指好按 */
-.ph-cat-hit::after {
-  content: "";
+.ph-drop span {
   position: absolute;
   left: 50%;
-  top: 50%;
-  width: 100%;
-  min-width: 48px;
-  height: 48px;
-  transform: translate(-50%, -50%);
+  top: -24px;
+  transform: translateX(-50%);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(52, 37, 33, 0.84);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
-.is-editing .ph-cat-hit {
-  pointer-events: none;
+.ph-drop.is-on {
+  background: rgba(232, 163, 61, 0.42);
 }
 
-.ph-cat-fx.is-bubble span::before { content: "●"; color: #f2faff; text-shadow: 0 0 0 #4f8db8, 1px 1px 0 #4f8db8; }
-.ph-cat-fx.is-note span::before { content: "♪"; color: #fbf7ee; }
+.ph-drop.is-on span {
+  background: #e8a33d;
+}
 
 .ph-bowl {
   position: absolute;
@@ -2986,18 +3025,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
 
 .ph-litter.is-wanted img {
   filter: drop-shadow(0 0 2px #fff1b8) drop-shadow(0 0 2px #e8a33d);
-}
-
-.ph-cat-icon {
-  position: absolute;
-  image-rendering: crisp-edges;
-  image-rendering: pixelated;
-  pointer-events: none;
-  -webkit-user-drag: none;
-}
-
-.ph-cat-icon.is-picked {
-  filter: drop-shadow(0 0 2px #fff1b8);
 }
 
 .ph-bowl img {
@@ -3506,9 +3533,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
 }
 
 /* 他不在畫面上（在別間）：跳、Z、蒸氣都先停，滑過去看到了再動 */
-.is-offscreen .ph-cat-sprite.is-hop,
-.is-offscreen .ph-cat-sprite.is-dance,
-.is-offscreen .ph-cat-sprite.is-dance img,
 .ph-cage.is-offscreen .ph-flip-a,
 .ph-cage.is-offscreen.is-hop .ph-cage-ham,
 .ph-cage.is-offscreen .ph-flip-b,
@@ -3528,9 +3552,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   .ph-bath-bubble,
   .ph-bath-water,
   .ph-gift,
-  .ph-cat-sprite.is-hop,
-  .ph-cat-sprite.is-dance,
-  .ph-cat-sprite.is-dance img,
   .ph-cage .ph-flip-a,
   .ph-cage.is-hop .ph-cage-ham,
   .ph-cage .ph-flip-b,
