@@ -34,6 +34,10 @@ const props = defineProps<{
   editMode: boolean;
   dragging: string | null;
   flashKey: string | null;
+  /** 這件家具沙沙晃一下（躲貓貓：牠在後面動了、猜錯了） */
+  rustleKey: string | null;
+  /** 正在玩躲貓貓：每件家具都點得到 */
+  seeking: boolean;
   /** 晚上：窗戶換成夜空 */
   scene: Scene;
   /** 有未讀訊息：信箱露出一封信 */
@@ -156,7 +160,8 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
       :key="it.id"
       class="ph-px ph-item"
       :class="{
-        'is-clickable': !!it.action && !editMode,
+        'is-clickable': (!!it.action || seeking) && !editMode,
+        'is-rustle': rustleKey === `${room}:${it.id}`,
         'is-movable': editMode && it.zone !== 'fixed',
         'is-dragging': dragging === `${room}:${it.id}`,
         'is-flash': flashKey === `${room}:${it.id}`,
@@ -220,6 +225,20 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
 
 .ph-mark {
   opacity: 0.92;
+}
+
+/* 晃的是 translate，不是 transform（擺放、放大用的是 transform） */
+.ph-item.is-rustle {
+  animation: ph-rustle 420ms steps(1);
+}
+
+@keyframes ph-rustle {
+  0%, 100% { translate: 0 0; }
+  15% { translate: 3px 0; }
+  30% { translate: -3px 0; }
+  45% { translate: 3px -1px; }
+  60% { translate: -2px 0; }
+  80% { translate: 1px 0; }
 }
 
 .ph-item.is-flash {

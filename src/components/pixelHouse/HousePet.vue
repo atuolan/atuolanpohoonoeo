@@ -33,14 +33,15 @@ const props = defineProps<{
   z: number;
   editing: boolean;
   icons: { urge: string; sick: string };
-  /** 小選單開著嗎；trick = 正在看把戲那一排 */
-  menu: "main" | "trick" | null;
+  /** 小選單開著嗎；trick = 正在看把戲那一排、play = 要玩什麼那一排 */
+  menu: "main" | "trick" | "play" | null;
   /** 牠在畫面上的左右位置、畫面多寬（選單靠邊時往裡面挪） */
   screen: { x: number; w: number } | null;
   /** 螢幕上的點 → 橫條上的房間格子 */
   toHouse: (clientX: number, clientY: number) => { x: number; y: number };
 }>();
 
+export type PetMenuPick = "care" | "play" | "come" | "trick" | "toy" | "hide";
 const emit = defineEmits<{
   /** 手指放上來了（收起別的選單） */
   (e: "press"): void;
@@ -52,7 +53,7 @@ const emit = defineEmits<{
   /** 抱到畫面邊邊：-1 左、1 右 */
   (e: "edge", dir: -1 | 1): void;
   (e: "drop"): void;
-  (e: "menu", what: "care" | "play" | "come" | "trick"): void;
+  (e: "menu", what: PetMenuPick): void;
   (e: "trick", t: TrickDef): void;
 }>();
 
@@ -347,7 +348,12 @@ const tricks = computed(() => tricksOf(props.k.kind.value));
 const menuItems = computed(() =>
   props.menu === "trick"
     ? tricks.value.map((t) => ({ id: t.id as string, label: t.name, note: pet.value.affinity < t.affinity ? `親密 ${t.affinity}` : undefined }))
-    : [
+    : props.menu === "play"
+      ? [
+          { id: "toy", label: props.k.isDog.value ? "丟球" : "逗貓棒" },
+          { id: "hide", label: "躲貓貓" },
+        ]
+      : [
         { id: "care", label: "照顧" },
         { id: "play", label: "玩" },
         { id: "come", label: "過來" },
@@ -358,7 +364,7 @@ function pickMenu(id: string) {
   if (props.menu === "trick") {
     const t = tricks.value.find((x) => x.id === id);
     if (t) emit("trick", t);
-  } else emit("menu", id as "care" | "play" | "come" | "trick");
+  } else emit("menu", id as PetMenuPick);
 }
 /** 選單放頭上；牠太靠近上面（窗台）就放腳下 */
 const menuTop = computed(() => (u(props.k.me.y - art.value.h) < 96 ? 10 : top.value - 50));

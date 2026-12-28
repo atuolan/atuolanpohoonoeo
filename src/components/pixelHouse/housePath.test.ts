@@ -5,19 +5,19 @@ import { ACTS, itemZone, STRIP_ROOMS, type RoomId } from "./houseData";
 import { depthSteps, LAYER, zOf } from "./houseDepth";
 import { stackItems, stripIndex, type DepthItem, type Leg, type Spot } from "./houseLogic";
 import { blocksFor, coveredBy, crosses, footOf, nearestFree, planRoute, WALK_BOTTOM, WALK_TOP, type Block, type Walker } from "./housePath";
-import { groundBy, HIDDEN, openSpot, supportAt, supportOf, SUPPORTS, type PlacedItem } from "./houseSpots";
+import { groundBy, HIDDEN, hideSpots, openSpot, supportAt, supportOf, SUPPORTS, type PlacedItem } from "./houseSpots";
 import { CAT_ACTS, FRONT_SPOTS, WANDER_SPOTS } from "./houseCat";
 
 /** 照預設的擺法（或搬過）把一間房擺好 */
-function room(r: RoomId, moved: Record<string, [number, number]> = {}): PlacedItem[] {
-  const layout = JSON.parse(readFileSync(resolve(__dirname, `../../../public/pixel-house/${r}/layout.json`), "utf-8")) as { floor: { y: number }; items: (DepthItem & { empty?: boolean })[] };
+function room(r: RoomId, moved: Record<string, [number, number]> = {}): (PlacedItem & { name: string })[] {
+  const layout = JSON.parse(readFileSync(resolve(__dirname, `../../../public/pixel-house/${r}/layout.json`), "utf-8")) as { floor: { y: number }; items: (DepthItem & { name: string; empty?: boolean })[] };
   const items = layout.items
     .filter((i) => !i.empty)
     .map((i) => ({ ...i, zone: itemZone(r, i.id, i.y + i.h, layout.floor.y), x: moved[i.id]?.[0] ?? i.x, y: moved[i.id]?.[1] ?? i.y }));
   const { depth, on } = stackItems(r, items);
   return items.map((i) => ({ ...i, depth: depth[i.id], on: on[i.id] }));
 }
-const HOUSE = Object.fromEntries(STRIP_ROOMS.map((r) => [r, room(r)])) as Record<RoomId, PlacedItem[]>;
+const HOUSE = Object.fromEntries(STRIP_ROOMS.map((r) => [r, room(r)])) as Record<RoomId, (PlacedItem & { name: string })[]>;
 const standing = (items: PlacedItem[]) => items.filter((i) => i.zone === "floor" && i.depth > 0 && !i.on);
 const blocks = (who: Walker) => (r: RoomId) => blocksFor(who, standing(HOUSE[r]));
 
@@ -120,8 +120,8 @@ describe("走路途中換前後", () => {
   it("同一列走過去不用換", () => {
     expect(depthSteps(200, 200, 1000, "linear", [200])).toEqual([]);
   });
-  it("牆上 < 地毯 < 影子 < 站著的 < 隔牆 < 頭上的泡泡", () => {
-    const order = [LAYER.wallShade, zOf(-1), zOf(0), LAYER.floorShade, LAYER.mark, zOf(91), zOf(160), zOf(282), LAYER.post, LAYER.over, LAYER.held];
+  it("牆上 < 地毯 < 影子 < 站著的 < 頭上的泡泡", () => {
+    const order = [LAYER.wallShade, zOf(-1), zOf(0), LAYER.floorShade, LAYER.mark, zOf(91), zOf(160), zOf(282), LAYER.over, LAYER.held];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 });
@@ -178,5 +178,24 @@ describe("寵物待的地方", () => {
   it("佔地只有腳邊那一塊：沙發椅背後面站得下", () => {
     const f = footOf(HOUSE.living.find((i) => i.id === "sofa")!);
     expect(f).toMatchObject({ y0: 232, y1: 247 });
+  });
+
+  it("躲得住的地方：每間都有，遮住大半但不會整隻不見，而且不在家具裡面", () => {
+    for (const r of STRIP_ROOMS) {
+      const list = hideSpots(r, HOUSE[r], blocks("pet")(r), 24, 19, true);
+      expect(list.length, r).toBeGreaterThan(0);
+      for (const h of list) {
+        expect(HOUSE[r].some((i) => i.id === h.host)).toBe(true);
+        if (h.on) continue;
+        const c = coveredBy(h, 24, 19, HOUSE[r]);
+        expect(c).toBeGreaterThan(0.6);
+        expect(c).toBeLessThan(1);
+        expect(blocks("pet")(r).some((b) => h.x > b.x0 && h.x < b.x1 && h.y > b.y0 && h.y < b.y1)).toBe(false);
+      }
+    }
+    // 沙發後面一定有；窗簾後面只有貓
+    const cat = hideSpots("living", HOUSE.living, blocks("pet")("living"), 24, 19, true).map((h) => h.host);
+    expect(cat).toEqual(expect.arrayContaining(["sofa", "curtains"]));
+    expect(hideSpots("living", HOUSE.living, blocks("pet")("living"), 26, 14, false).map((h) => h.host)).not.toContain("curtains");
   });
 });

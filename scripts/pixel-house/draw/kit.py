@@ -239,46 +239,6 @@ def potted(kind="bush", pot_c="terra", pot_c2="terra2", pw=7, ph=5):
     return cv.outline()
 
 
-def window_view(cv, x, y, w, h, night=False, moon=False, seed=0):
-    """窗外：天空、雲、山丘；晚上是夜空和星星"""
-    import random
-
-    rnd = random.Random(seed)
-    if night:
-        cv.rect(x, y, w, h, "nsky")
-        cv.rect(x, y + h // 2, w, h - h // 2, "nsky2")
-        for _ in range(max(3, w * h // 90)):
-            cv.px(x + rnd.randrange(w), y + rnd.randrange(max(1, h - 8)), "star")
-        if moon:
-            cv.ell(x + w - 11, y + 3, 6, 6, "#fbf0c6")
-            cv.ell(x + w - 9, y + 2, 5, 5, "nsky")
-        hill = ("nhill", "nhill")
-    else:
-        cv.rect(x, y, w, h, "sky")
-        cv.rect(x, y + h // 2, w, h - h // 2, "b3")
-        # 雲
-        cx = x + 2 + rnd.randrange(max(1, w // 3))
-        cv.rect(cx, y + 4, 7, 2, "cloud").rect(cx + 2, y + 3, 3, 1, "cloud")
-        if w > 24:
-            cx2 = x + w - 11
-            cv.rect(cx2, y + 9, 6, 2, "cloud").rect(cx2 + 1, y + 8, 3, 1, "cloud")
-        hill = ("hill", "hill2")
-    # 山丘
-    hh = max(4, h // 4)
-    cv.ell(x - w // 3, y + h - hh, w, hh * 2 + 2, hill[0])
-    cv.ell(x + w // 3, y + h - hh + 2, w, hh * 2, hill[1])
-    # 超出窗框的裁掉由呼叫的人處理（先畫景再蓋窗框）
-
-
-def clip(cv, x, y, w, h):
-    """只留 (x, y, w, h) 裡面的"""
-    keep = cv.im.crop((x, y, x + w, y + h))
-    cv.im.paste(CLEAR, (0, 0, cv.w, cv.h))
-    cv.im.paste(keep, (x, y))
-    cv.d = ImageDraw.Draw(cv.im)
-    return cv
-
-
 # ===== 房間 =====
 
 class Room:
@@ -345,9 +305,15 @@ class Room:
         for name, (lim, y) in self.layers.items():
             im.alpha_composite(lim, (0, y))
         if not empty:
+            import common
+            import view
+
             var = dict(self.variants)
             for it in self.items:
                 src = var.get(it["id"] + "-night") if night else None
+                if it["id"] == "window":
+                    gx, gy, gw, gh = common.glass_of(it["w"], it["h"], self.id != "bath")
+                    im.alpha_composite(view.glimpse(night, gw, gh), (it["x"] + gx, it["y"] + gy))
                 im.alpha_composite(src or it["im"], (it["x"], it["y"]))
         return im
 

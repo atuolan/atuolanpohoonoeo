@@ -7,7 +7,8 @@
 每間都是 130×282；家具的 id 跟程式裡用的一樣（houseData.ts）。
 畫法在 draw/kit.py，每間房一個檔：draw/living.py、bedroom.py、kitchen.py、bath.py；
 商店賣的擺件在 draw/decor.py（輸出 public/pixel-house/decor/）；
-家具的款式（換色、換花樣）在 draw/skins.py（輸出 public/pixel-house/skins/）。
+家具的款式（換色、換花樣）在 draw/skins.py（輸出 public/pixel-house/skins/）；
+窗外的風景在 draw/view.py（輸出 public/pixel-house/view/）。
 """
 import os
 import sys
@@ -22,6 +23,7 @@ import decor  # noqa: E402
 import kitchen  # noqa: E402
 import living  # noqa: E402
 import skins  # noqa: E402
+import view  # noqa: E402
 
 BUILDERS = [living.build, bedroom.build, kitchen.build, bath.build]
 
@@ -65,6 +67,7 @@ def main():
         if not only:
             print(f"擺件: {len(decor.save())} 件")
             print(f"款式: {len(skins.save())} 種")
+            print(f"窗外: {len(view.save())} 種光線")
 
 
 if __name__ == "__main__":

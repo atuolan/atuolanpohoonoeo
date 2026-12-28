@@ -1,18 +1,21 @@
 """幾間房都會用到的家具：窗戶、窗簾、掛鐘、門、電視、盆栽、小東西。"""
-from kit import Cv, clip, plant_leaves, pot, window_view
+from kit import CLEAR, Cv, plant_leaves, pot
 
 
-def window(w, h, night=False, moon=False, seed=1, sill=True, frame="w1", frame_hi="w3", frame_sh="w2"):
-    """木框窗戶，四格玻璃；下面一條比較寬的窗台。畫出來剛好 w×h。"""
+def glass_of(w, h, sill=True):
+    """窗戶的玻璃在圖的哪裡（x, y, w, h）；程式那邊的同一組數字在 roomView.ts"""
+    return (5, 3, w - 10, h - 9) if sill else (3, 3, w - 6, h - 6)
+
+
+def window(w, h, night=False, sill=True, frame="w1", frame_hi="w3", frame_sh="w2"):
+    """木框窗戶，四格玻璃；下面一條比較寬的窗台。畫出來剛好 w×h。
+    玻璃是空的：窗外的風景（view.py）墊在後面，滑動房間時自己會動。"""
     cv = Cv(w, h)
     sh = 4 if sill else 0
     fx, fy, fw, fh = (3 if sill else 1), 1, w - (6 if sill else 2), h - 2 - sh + (1 if sill else 0)
-    # 窗外
-    window_view(cv, fx + 2, fy + 2, fw - 4, fh - 4, night=night, moon=moon, seed=seed)
-    clip(cv, fx + 2, fy + 2, fw - 4, fh - 4)
-    # 玻璃反光
-    if not night:
-        cv.line(fx + 5, fy + 9, fx + 9, fy + 5, "cloud")
+    # 玻璃先塗滿，描完外框再挖空（不然外框會長到玻璃裡面）
+    key = (255, 0, 255, 255)
+    cv.rect(*glass_of(w, h, sill), key)
     # 框
     for x, y, ww, hh in ((fx, fy, fw, 2), (fx, fy + fh - 2, fw, 2), (fx, fy, 2, fh), (fx + fw - 2, fy, 2, fh)):
         cv.rect(x, y, ww, hh, frame)
@@ -27,7 +30,19 @@ def window(w, h, night=False, moon=False, seed=1, sill=True, frame="w1", frame_h
     if sill:
         cv.rect(1, h - 1 - sh, w - 2, sh, frame)
         cv.h_(1, h - 1 - sh, w - 2, frame_hi).h_(1, h - 2, w - 2, frame_sh)
-    return cv.outline()
+    cv.outline()
+    px = cv.im.load()
+    for y in range(h):
+        for x in range(w):
+            if px[x, y] == key:
+                px[x, y] = CLEAR
+    # 玻璃反光：左上、右下各兩道淡淡的斜線
+    if not night:
+        for x0, y0, n in ((fx + 4, fy + 11, 7), (fx + 5, fy + 13, 9), (mx + 4, fy + fh - 5, 6)):
+            for i in range(n):
+                if 0 <= x0 + i < w and px[x0 + i, y0 - i] == CLEAR:
+                    px[x0 + i, y0 - i] = (255, 255, 255, 120)
+    return cv
 
 
 def curtains(w, h, c="wh", c2="wh2", c3="wh3", tie="pk1", rod="w2"):

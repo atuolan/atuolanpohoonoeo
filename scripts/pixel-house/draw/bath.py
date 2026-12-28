@@ -57,6 +57,30 @@ def curtain(w=62, h=66):
     return cv.outline("#8a7570")
 
 
+def curtain_closed(w=62, h=66):
+    """拉上的浴簾：洗澡時蓋在他前面。布有一點透，看得到裡面的影子；左邊收著的那一疊不透（蓋住沒拉開的那張）"""
+    cv = Cv(w, h)
+    cv.rect(2, 3, w - 4, h - 3, "pk1")
+    # 摺痕：寬窄不一（下襬塞在浴缸裡，看不到）
+    x, k = 2, 0
+    while x < w - 2:
+        gap = (6, 5, 7, 5)[k % 4]
+        cv.v_(x, 4, h - 4, "pk3").v_(x + 1, 4, h - 4, "pk3")
+        cv.v_(min(x + gap - 1, w - 3), 4, h - 4, "pk2")
+        cv.px(x + 2, 3, "s4")
+        x += gap
+        k += 1
+    cv.outline("#8a7570")
+    # 桿子在它後面那張圖上：最上面兩列留空
+    cv.clear(0, 0, w, 2)
+    px = cv.im.load()
+    for y in range(h):
+        for i in range(15, w - 2):
+            if px[i, y][3]:
+                px[i, y] = px[i, y][:3] + (212,)
+    return cv
+
+
 def shower_head():
     cv = Cv(12, 32)
     cv.rect(7, 1, 2, 30, "s1").v_(7, 1, 30, "s3")
@@ -211,9 +235,10 @@ def build():
 
     # 牆上
     r.add("vent", "抽風機", vent(), 10, y=34)
-    r.add("window", "小窗", C.window(24, 20, seed=3, sill=False, frame="m2", frame_hi="m3", frame_sh="m4"), 100, y=38, at=(100, 38, 24, 20))
-    r.variant("window", "night", C.window(24, 20, night=True, seed=3, sill=False, frame="m2", frame_hi="m3", frame_sh="m4"))
+    r.add("window", "小窗", C.window(24, 20, sill=False, frame="m2", frame_hi="m3", frame_sh="m4"), 100, y=38, at=(100, 38, 24, 20))
+    r.variant("window", "night", C.window(24, 20, night=True, sill=False, frame="m2", frame_hi="m3", frame_sh="m4"))
     r.add("curtain", "浴簾", curtain(), 3, y=58, at=(3, 58, 62, 66))
+    r.variant("curtain", "closed", curtain_closed())
     r.add("shower-head", "蓮蓬頭", shower_head(), 52, y=62)
     r.add("skincare-shelf", "保養品架", skincare_shelf(), 20, y=86)
     r.add("tub-tap", "浴缸的水龍頭", tub_tap(), 30, y=110)

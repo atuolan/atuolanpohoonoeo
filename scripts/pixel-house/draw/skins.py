@@ -4,10 +4,10 @@
 - 每個款式跟原本的家具一樣大，換了不會影響擺放、前後、他站哪
 - 換色：拿已經畫好的圖（public/pixel-house/<房間>/items/<id>.png，或擺件 decor/<id>.png）把某一組顏色換掉
   （例如沙發的綠色那組整組換成粉紅），其他顏色（抱枕、木頭、外框）不動
-- 原本有其他狀態的圖（床睡覺時的 -sleep、信箱有信的 -full）也一起換，換了款式狀態圖還是對的
+- 原本有其他狀態的圖（床睡覺時的 -sleep、信箱有信的 -full、浴簾拉上的 -closed）也一起換，換了款式狀態圖還是對的
 - 換花樣：重新畫（床的被子：條紋、點點），再換色
 
-輸出 public/pixel-house/skins/<房間>/<家具 id>/<款式 id>[-sleep|-full|-night].png 和 skins/skins.json
+輸出 public/pixel-house/skins/<房間>/<家具 id>/<款式 id>[-sleep|-full|-night|-closed].png 和 skins/skins.json
 """
 import colorsys
 import json
@@ -148,7 +148,7 @@ PATTERNS += [
     ("bedroom", "bed", "dot-yellow", "黃點點", 2000, _bed_pattern("dot", "yellow")),
 ]
 
-STATES = ["sleep", "full", "night"]
+STATES = ["sleep", "full", "night", "closed"]
 
 
 def _base(room, item):

@@ -11,6 +11,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ROOM_W, STRIP_ROOMS, type RoomId } from "./houseData";
 import { LAYER, zOf } from "./houseDepth";
+import type { Block } from "./housePath";
 import { pixelSvg } from "./pixelArt";
 import { stepBall, throwBall, type Ball } from "./petTouch";
 import { stripX } from "./useHouseResident";
@@ -22,6 +23,8 @@ const props = defineProps<{
   toHouse: (clientX: number, clientY: number) => { x: number; y: number };
   /** 你面前（這間空著的地板）：球放這裡、撿回來也放這裡 */
   home: { x: number; y: number };
+  /** 這間的家具佔了哪些地方：球滾到會彈開 */
+  blocks: Block[];
 }>();
 const emit = defineEmits<{
   (e: "hint", text: string): void;
@@ -230,7 +233,7 @@ let waitedAt = now();
 
 function ballFrame(dt: number): boolean {
   if (phase === "carry") return false;
-  const going = phase === "hand" ? false : stepBall(ball, dt);
+  const going = phase === "hand" ? false : stepBall(ball, dt, props.blocks);
   spin += ball.vx * dt * 22;
   paintBall();
   return going;
@@ -251,7 +254,7 @@ function paintBall() {
 /** 球過 sec 秒之後會在哪（先算一遍）：狗追的是球要去的地方，不是現在的地方 */
 function ballAt(sec: number): Ball {
   const b = { ...ball };
-  for (let t = 0; t < sec && stepBall(b, 1 / 60); t += 1 / 60);
+  for (let t = 0; t < sec && stepBall(b, 1 / 60, props.blocks); t += 1 / 60);
   return b;
 }
 /** 追球：跑到球要去的地方，還沒追到就再追；夠近、夠低就一口咬住 */

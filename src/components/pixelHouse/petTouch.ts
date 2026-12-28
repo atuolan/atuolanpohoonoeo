@@ -2,6 +2,7 @@
  * 手指碰到牠的哪裡（純函式）。u：0 = 尾巴那頭、1 = 頭那頭；v：0 = 最上面、1 = 腳底。
  * 坐著是正面、走路是側面、翻肚子是躺平，同一個位置是不同的地方。
  */
+import type { Block } from "./housePath";
 import type { Posture, Region } from "./petAnim/animator";
 
 export function regionAt(posture: Posture, u: number, v: number): Region {
@@ -50,8 +51,13 @@ export function throwBall(x: number, y: number, z: number, vx: number, vy: numbe
   return { x, y, z, vx: cap(vx * 0.55, 150), vy: cap(-up * 0.18 + Math.max(0, vy) * 0.1, 60), vz: Math.min(130, 40 + up * 0.3) };
 }
 
-/** 過了 dt 秒：落下、彈、滾、撞牆。回傳還在動嗎 */
-export function stepBall(b: Ball, dt: number): boolean {
+/** 球飛得比這高就越過家具，不會撞到（房間格子） */
+const CLEAR_Z = 16;
+
+/** 過了 dt 秒：落下、彈、滾、撞牆、撞到家具彈開。回傳還在動嗎 */
+export function stepBall(b: Ball, dt: number, blocks: ReadonlyArray<Block> = []): boolean {
+  const px = b.x;
+  const py = b.y;
   b.vz -= GRAVITY * dt;
   b.x += b.vx * dt;
   b.y += b.vy * dt;
@@ -72,6 +78,23 @@ export function stepBall(b: Ball, dt: number): boolean {
   if (b.y < A.y0 || b.y > A.y1) {
     b.y = Math.min(A.y1, Math.max(A.y0, b.y));
     b.vy *= -0.5;
+  }
+  if (b.z < CLEAR_Z) {
+    const inside = (k: Block, x: number, y: number) => x > k.x0 && x < k.x1 && y > k.y0 && y < k.y1;
+    for (const k of blocks) {
+      if (!inside(k, b.x, b.y)) continue;
+      if (inside(k, px, py)) {
+        // 從上面掉下來，落在家具上：往前滾下來
+        b.y = Math.min(A.y1, b.y + 60 * dt);
+        b.vy = Math.max(b.vy, 26);
+      } else if (px <= k.x0 || px >= k.x1) {
+        b.x = px;
+        b.vx *= -0.6;
+      } else {
+        b.y = py;
+        b.vy *= -0.5;
+      }
+    }
   }
   const still = b.z === 0 && !b.vz && Math.hypot(b.vx, b.vy) < 4;
   if (still) b.vx = b.vy = 0;

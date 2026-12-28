@@ -46,4 +46,21 @@ describe("丟球", () => {
     expect(t).toBeLessThan(5);
     expect(b.z).toBe(0);
   });
+
+  it("撞到家具會彈開，不會穿過去；掉在沙發上會往前滾下來", () => {
+    const sofa = [{ x0: 4, x1: 90, y0: 232, y1: 248 }];
+    const inside = (b: { x: number; y: number }) => b.x > 4 && b.x < 90 && b.y > 232 && b.y < 248;
+    const roll = { x: 47, y: 262, z: 0, vx: 0, vy: -60, vz: 0 };
+    for (let i = 0; i < 600 && stepBall(roll, 1 / 60, sofa); i++) expect(inside(roll)).toBe(false);
+    expect(roll.y).toBeGreaterThanOrEqual(248);
+    // 丟得高：從沙發上面飛過去，落在後面
+    const lob = throwBall(47, 262, 10, 0, -900);
+    let over = false;
+    for (let i = 0; i < 900 && stepBall(lob, 1 / 60, sofa); i++) over ||= inside(lob) && lob.z > 0;
+    expect(over).toBe(true);
+    expect(inside(lob)).toBe(false);
+    const drop = { x: 47, y: 240, z: 30, vx: 0, vy: 0, vz: 0 };
+    for (let i = 0; i < 900 && stepBall(drop, 1 / 60, sofa); i++);
+    expect(drop.y).toBeGreaterThanOrEqual(248);
+  });
 });

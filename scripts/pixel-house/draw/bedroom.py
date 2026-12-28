@@ -315,8 +315,8 @@ def build():
 
     # 牆上
     r.add("garland", "燈串", C.garland(124, ("y1", "pk1", "wh", "b1", "g1")), 3, y=22)
-    r.add("window", "窗戶", C.window(50, 54, seed=4), 41, y=37)
-    r.variant("window", "night", C.window(50, 54, night=True, moon=True, seed=4))
+    r.add("window", "窗戶", C.window(50, 54), 41, y=37)
+    r.variant("window", "night", C.window(50, 54, night=True))
     r.add("curtains", "窗簾", C.curtains(54, 53, tie="g1"), 39, y=34)
     r.add("sill-plant", "窗台小盆栽", C.small_plant("small", pw=5, ph=4), 50, bottom=87)
     r.add("vase", "花瓶", C.vase("pk1"), 75, bottom=87)

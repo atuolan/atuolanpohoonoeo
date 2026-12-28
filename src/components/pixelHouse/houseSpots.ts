@@ -3,7 +3,7 @@
  */
 import { PERCH_FLOOR_Y } from "./houseCat";
 import { ROOM_W, type ItemZone, type RoomId } from "./houseData";
-import { coveredBy, nearestFree, type Block } from "./housePath";
+import { coveredBy, footOf, nearestFree, WALK_TOP, type Block } from "./housePath";
 import type { ItemBox, Spot } from "./houseLogic";
 
 /** 一件家具現在的樣子（位置、前後） */
@@ -69,4 +69,49 @@ export const HIDDEN = 0.34;
 export function openSpot(room: RoomId, at: { x: number; y: number }, w: number, h: number, items: ReadonlyArray<PlacedItem>, blocks: Block[]): Spot {
   const half = Math.min(w / 2, 10);
   return nearestFree(room, at, blocks, (x, y) => x >= half && x <= ROOM_W - half && coveredBy({ x, y }, w, h, items) <= HIDDEN);
+}
+
+// ===== 躲起來 =====
+
+/** 可以躲的地方：在哪件家具後面（或窗簾後面），站哪 */
+export interface HideSpot extends Spot {
+  /** 躲在哪一件後面（點這件就找到） */
+  host: string;
+  /** 在哪件家具上面（窗簾後面 = 窗台） */
+  on?: string;
+  /** 「沙發後面」 */
+  where: string;
+}
+
+/** 躲得算好的：遮住七成到九成五，剩耳朵、尾巴露在外面 */
+const HIDE_MIN = 0.62;
+const HIDE_MAX = 0.96;
+/** 頭頂露出幾格 */
+const PEEK = 4;
+
+/**
+ * 這間現在有哪些地方躲得住（照現在的擺設算，家具搬了、被蓋住了就跟著變）。w、h = 牠多大（房間格子）
+ */
+export function hideSpots(room: RoomId, items: ReadonlyArray<PlacedItem & { name: string }>, blocks: Block[], w: number, h: number, canHigh: boolean): HideSpot[] {
+  const out: HideSpot[] = [];
+  for (const it of items) {
+    if (it.zone !== "floor" || it.depth < WALK_TOP + 12 || it.on || it.h < 12) continue;
+    const foot = footOf(it);
+    // 在它後面、頭頂剛好露出一點點
+    const y = Math.round(Math.max(WALK_TOP, Math.min(foot.y0 - 1, it.y + h - PEEK)));
+    let best: { x: number; score: number } | null = null;
+    for (let x = Math.max(it.x + 3, w / 2); x <= Math.min(it.x + it.w - 3, ROOM_W - w / 2); x += 3) {
+      if (blocks.some((b) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1)) continue;
+      const c = coveredBy({ x, y }, w, h, items);
+      if (c < HIDE_MIN || c > HIDE_MAX) continue;
+      const score = Math.abs(c - 0.84);
+      if (!best || score < best.score) best = { x, score };
+    }
+    if (best) out.push({ room, x: best.x, y, host: it.id, where: it.id === "table" ? `${it.name}底下` : `${it.name}後面` });
+  }
+  // 貓：窗台邊邊，一半在窗簾後面
+  const win = items.find((i) => i.id === "window");
+  const curtain = items.find((i) => i.id === "curtains");
+  if (canHigh && win && curtain && supportOf(room, "window") && Math.abs(curtain.x - win.x) < 8) out.push({ room, x: win.x + 9, y: win.y + 50, on: "window", host: "curtains", where: "窗簾後面" });
+  return out;
 }

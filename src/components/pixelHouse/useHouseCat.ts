@@ -34,7 +34,7 @@ import { countDaily, dailyLeft, loadHouseLifeState, rollDay, saveHouseLifeState 
 import { useDepth } from "./houseDepth";
 import { clampWalkable, followAnchor, type Spot } from "./houseLogic";
 import { nearestFree, planRoute, WALK_TOP, type Block } from "./housePath";
-import { groundBy, openSpot, supportAt, supportOf, type PlacedItem } from "./houseSpots";
+import { groundBy, openSpot, supportAt, supportOf, type HideSpot, type PlacedItem } from "./houseSpots";
 import { PetAnimator, type Posture, type Region } from "./petAnim/animator";
 import { clipMs, JUMP_DOWN, JUMP_UP, LEAP, type ClipName, type Gait, type Kind } from "./petAnim/clips";
 import { rigOf, traitsOf, type RiggedSpecies } from "./petAnim";
@@ -55,6 +55,10 @@ const FX_MS = 1600;
 const VOICE_MS = 1100;
 /** 想上廁所：頭上冒驚嘆號等多久（點了牠之後再多給這麼久，讓你滑到浴室點貓砂盆） */
 export const URGE_MS = 15_000;
+/** 自己躲起來（沙發後面、窗簾後面）：只露出耳朵，點到牠會跳出來 */
+const HIDE_ACT = "hide";
+/** 換一件事的時候，貓和雪貂有多少機會躲起來 */
+const HIDE_CHANCE = 0.09;
 /** 站在貓砂盆上的位置（腳） */
 const LITTER_ACT = "litter";
 /** 想上廁所：原地等 */
@@ -98,6 +102,8 @@ export function useHouseCat(
     inView: (room: RoomId) => boolean;
     /** 還沒拿到的、只有貓會叼回來的小擺件 */
     unownedFinds: () => { id: string; name: string }[];
+    /** 這間現在有哪些地方躲得住 */
+    hides: (room: RoomId, kind: Kind, w: number, h: number) => HideSpot[];
     /** 拿到一件（擺出來） */
     grantFind: (id: string) => void;
     notify: (text: string) => void;
@@ -169,6 +175,10 @@ export function useHouseCat(
   let dead = false;
   /** 到處逛這一趟要去哪（挑到「到處逛」時決定） */
   let wanderTo: Spot | null = null;
+  /** 躲在哪（自己躲的、玩躲貓貓） */
+  let hideTo: HideSpot | null = null;
+  /** 正躲著 */
+  const hiding = computed(() => act.value === HIDE_ACT && !walking.value);
   /** 上次有人理牠是什麼時候 */
   let touchedAt = -1e9;
 
@@ -242,6 +252,19 @@ export function useHouseCat(
     if (anim.value) anim.value.look = null;
   }
 
+  /** 窗外有東西飛過：醒著、沒在忙的抬頭看；在窗台上的貓看到鳥會「喀喀喀」 */
+  let chirpedAt = -1e9;
+  function watchBird(x: number, y: number, bird: boolean) {
+    const an = anim.value;
+    if (!an || !ready() || walking.value || listless.value || an.posture === "sleep" || an.posture === "eat" || an.touch) return;
+    lookAt(x, y, 900);
+    if (!bird || !isCat() || !upHigh() || now() - chirpedAt < 20_000) return;
+    chirpedAt = now();
+    faceTo(x);
+    an.perform("swish", now());
+    say("喀喀喀");
+  }
+
   function say(text: string) {
     voice.value = text;
     fxKey.value++;
@@ -297,6 +320,10 @@ export function useHouseCat(
         lookAt(stripX(r), r.y - 60, 5000);
       }, ms);
       return ms;
+    }
+    if (key === HIDE_ACT) {
+      an.settle([["sit", 1]], t);
+      return 0;
     }
     if (act0?.pose === "sleep") {
       const ms = an.want("sleep", t);
@@ -458,6 +485,7 @@ export function useHouseCat(
       return { room: LITTER_SPOT.room, x: LITTER_SPOT.x + 9, y: LITTER_SPOT.y + 5 };
     }
     if (key === URGE_ACT) return { ...me };
+    if (key === HIDE_ACT) return hideTo ? { room: hideTo.room, x: hideTo.x, y: hideTo.y, on: hideTo.on } : { ...me };
     if (key === CAT_WANDER) return wanderTo ? open(wanderTo) : { ...me };
     // 狗碗在貓碗右邊：站在碗後面一點，頭朝右低下去埋進碗裡（畫面那邊在牠前面再疊一個碗）
     if (key === "eat" && isDog.value) return { room: DOG_BOWL_SPOT.room, x: DOG_BOWL_SPOT.x, y: DOG_BOWL_SPOT.y + 4 };
@@ -478,6 +506,11 @@ export function useHouseCat(
     const c = cat.value;
     // 餓了、碗裡有飯：去吃（貓一天大約 4 頓、狗 2 頓）
     if (c && levels.value.food < hungryBelow(c.species) && store.home.value.stock[SPECIES_INFO[c.species].food] > 0 && act.value !== "eat") return "eat";
+    if (kind.value !== "dog" && !listless.value && deps.scene.value !== "night" && act.value !== HIDE_ACT && Math.random() < HIDE_CHANCE) {
+      const list = hides(me.room);
+      hideTo = list[Math.floor(Math.random() * list.length)] ?? null;
+      if (hideTo) return HIDE_ACT;
+    }
     const next = pickCatAct({
       scene: deps.scene.value,
       current: act.value,
@@ -490,6 +523,11 @@ export function useHouseCat(
     if (next === CAT_WANDER) wanderTo = pickWanderSpot(me.room);
     return next;
   }
+
+  const hides = (room: RoomId) => {
+    const a = walkerArt(cat.value?.species ?? "cat", cat.value?.color);
+    return deps.hides(room, kind.value, a.w, a.h);
+  };
 
   function dwell(key: string) {
     return catDwellMs(key, Math.random, deps.calm.value, cat.value?.species);
@@ -993,7 +1031,7 @@ export function useHouseCat(
   // ----- 寵物之間 -----
 
   /** 可以被打擾：醒著、沒在做要緊的事 */
-  const social = () => ready() && !walking.value && !listless.value && !asleep.value && act.value !== "eat" && act.value !== LITTER_ACT && !on.value && anim.value!.posture !== "sleep";
+  const social = () => ready() && !walking.value && !listless.value && !asleep.value && act.value !== "eat" && act.value !== LITTER_ACT && act.value !== HIDE_ACT && !on.value && anim.value!.posture !== "sleep";
 
   /** 去找另一隻：聞聞鼻子 → 追著玩，或是靠在一起。沒有對象回傳 false */
   function meet(): boolean {
@@ -1064,6 +1102,57 @@ export function useHouseCat(
       poke();
       resumeLife();
     });
+  }
+
+  // ----- 躲貓貓（useHideSeek.ts） -----
+
+  /** 你閉著眼睛的時候跑去躲好：直接出現在那裡，坐著不出聲 */
+  function hideAt(spot: HideSpot) {
+    hideTo = spot;
+    act.value = HIDE_ACT;
+    seg = null;
+    moveMs.value = 0;
+    leaving.value = null;
+    walking.value = false;
+    put({ room: spot.room, x: spot.x, y: spot.y, on: spot.on });
+    stopLook();
+    const dir = spot.x > ROOM_W / 2 ? -1 : 1;
+    facing.value = dir;
+    anim.value?.set("sit", dir);
+    poke();
+  }
+  /** 躲著忍不住動一下 */
+  function fidget() {
+    const an = anim.value;
+    if (!an || !hiding.value) return;
+    an.perform(Math.random() < 0.5 ? "earFlick" : "tilt", now());
+    poke();
+  }
+  /** 被找到了（或忍不住）：從家具後面跳出來 */
+  function popOut() {
+    const an = anim.value;
+    const at = hideTo;
+    if (!an || paused || dead || !cat.value) return;
+    mode.value = "free";
+    clearTimers();
+    attend();
+    act.value = "here";
+    const land = () => {
+      an.perform(isDog.value ? "hop" : kind.value === "ferret" ? "warDance" : "hop", now());
+      an.settle([["sit", 3], ["loaf", 1]], now());
+      showFx("heart");
+      lookAt(stripX(me) + (facing.value > 0 ? 4 : -4), me.y + 26, 4000);
+      poke();
+      resumeLife(12_000);
+    };
+    const host = at && itemOf(at.room, at.host);
+    // 窗台上的先跳下來；鑽在餐桌底下的直接走出來
+    if (!at || !host || at.on || at.host === "table") {
+      travel(routeSpot(host && !at?.on ? groundBy(me.room, host, me.x, deps.blocks(me.room)) : open({ room: me.room, x: me.x, y: 190 })), { eager: true }, land);
+      return;
+    }
+    // 從家具後面整隻跳過來
+    leapTo(groundBy(at.room, host, me.x, deps.blocks(at.room)), land, false);
   }
 
   // ----- 玩玩具（HousePetToy.vue 每隔一下叫一次） -----
@@ -1340,6 +1429,7 @@ export function useHouseCat(
     if (act.value === LITTER_ACT) return isDog.value ? "在尿布墊上" : "在貓砂盆上";
     if (sick.value) return "生病了，趴著";
     if (listless.value) return "沒精神，趴著";
+    if (act.value === HIDE_ACT) return "躲起來了";
     if (act.value === "friend") return "在跟朋友玩";
     if (act.value === "here") return "在你旁邊";
     if (act.value === CAT_RUB) return CAT_RUB_LABEL;
@@ -1424,6 +1514,7 @@ export function useHouseCat(
     trainNow,
     leaving,
     lookAt,
+    watchBird,
     stopLook,
     faceTo,
     touchStart,
@@ -1443,6 +1534,10 @@ export function useHouseCat(
     dash,
     playStart,
     playEnd,
+    hiding,
+    hideAt,
+    fidget,
+    popOut,
     busy,
     runTo,
     leapTo,

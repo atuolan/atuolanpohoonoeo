@@ -11,12 +11,12 @@ import { CHAT_UNREAD_CHANGED_EVENT, loadAllChats, loadChatsByCharacter, resolveP
 import { loadDateSession } from "@/services/dateOuting";
 import { useCharactersStore } from "@/stores";
 import { useHomeBadgesStore } from "@/stores/homeBadges";
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
 import { pixelSvg } from "./pixelArt";
 import HouseCatSheet from "./HouseCatSheet.vue";
 import HouseCage from "./HouseCage.vue";
-import HousePet from "./HousePet.vue";
+import HousePet, { type PetMenuPick } from "./HousePet.vue";
 import HousePetToy from "./HousePetToy.vue";
 import PixelActor from "./PixelActor.vue";
 import { cagedPalette, GliderRider, makeCaged, type CagedPet, type CageCue } from "./petAnim/caged";
@@ -74,6 +74,7 @@ import { usePetHome } from "./usePetHome";
 import { DIRT_ART, DIRT_BY_ID, choreAct, type DirtKind } from "./houseChores";
 import { useHouseChores } from "./useHouseChores";
 import { BATH_BALLS, bathProblem, BUBBLE_ROWS, FOAM_DX, FOAM_DY, FOAM_H, FOAM_W, foamPalette, foamRows, type BathBall, type CareNow } from "./houseCare";
+import { useHideSeek } from "./useHideSeek";
 import { useHouseCare } from "./useHouseCare";
 import { useHouseInteract } from "./useHouseInteract";
 import HouseAppsSheet from "./HouseAppsSheet.vue";
@@ -81,7 +82,9 @@ import HouseDockEditor from "./HouseDockEditor.vue";
 import HouseDecorShop from "./HouseDecorShop.vue";
 import HouseDock from "./HouseDock.vue";
 import HouseGuide, { type GuideAction } from "./HouseGuide.vue";
+import HouseLight from "./HouseLight.vue";
 import HouseRoom from "./HouseRoom.vue";
+import HouseWindow from "./HouseWindow.vue";
 import HouseWardrobe from "./HouseWardrobe.vue";
 import type { PartSlot } from "./wardrobeData";
 import PixelWaveMenu, { type MenuTodo } from "./PixelWaveMenu.vue";
@@ -101,7 +104,6 @@ import {
   ROOM_H,
   ROOM_NAMES,
   ROOM_W,
-  SCENE_TINT,
   SEAT_DROP,
   SEAT_LEGS,
   SIT_BODY,
@@ -116,7 +118,9 @@ import {
 import { clampGroupMove, clampPlacement, followAnchor, pickDefaultResident, residentStatus, sceneAt, snapRoomIndex, stackItems, stripIndex, type ResidentStatus } from "./houseLogic";
 import { LAYER, zOf } from "./houseDepth";
 import { blocksFor, coveredBy, type Block, type Walker } from "./housePath";
-import { HIDDEN, openSpot, type PlacedItem } from "./houseSpots";
+import { HIDDEN, hideSpots, openSpot, type PlacedItem } from "./houseSpots";
+import { lampOn, type LightState } from "./roomLight";
+import { panOf } from "./roomView";
 import { getLastHouseRoom, loadCustomParts, loadPixelHouseState, setLastHouseRoom, PIXEL_HOUSE_CHANGED_EVENT, savePixelHouseState, type PixelHouseState } from "./houseState";
 import { autoSleepSource, composeLook, SLEEP_POSE, loadDollManifest, loadWardrobeCatalog, type ComposedLook } from "./dollCompose";
 import { defaultOutfit, type CustomPart, type DollManifest, type DollPose, type Outfit, type WardrobeCatalog } from "./wardrobeLogic";
@@ -375,9 +379,41 @@ function scrollToRoom(idx: number, ms = 420) {
 // ===== 時間的光線 =====
 const now = ref(new Date());
 const scene = computed(() => sceneAt(now.value));
-const tint = computed(() => (state.timeLight ? SCENE_TINT[scene.value] : SCENE_TINT.day));
-/** 白天不用疊色：整個畫面的混色很耗電，不需要就不放 */
-const tintOn = computed(() => tint.value !== SCENE_TINT.day);
+/** 白天不用疊光：整個畫面的混色很耗電，不需要就不放 */
+const lightOn = computed(() => state.timeLight && scene.value !== "day");
+/** 每間的光：晚上他在哪間就開哪間的燈，客廳留一盞；睡了全關，只剩月光 */
+const lights = computed(() => {
+  const him = { home: isHome.value, asleep: lying.value, room: life.walking.value ? life.heading.value : life.me.room };
+  const watching = isHome.value && !life.walking.value ? ({ tv: "tv", game: "tv", pc: "monitor" } as const)[life.act.value] : undefined;
+  return STRIP_ROOMS.map((room) => ({
+    room,
+    state: { scene: scene.value, on: lampOn(room, scene.value, him), screen: (room === life.me.room && watching) || null } as LightState,
+  }));
+});
+
+// ===== 遠近：窗外、房間中間的隔牆 =====
+/** 畫面中間在橫條上的第幾格 */
+const viewCenter = computed(() => (scrollX.value + stageW.value / 2 - stripOffset.value) / s.value);
+/** 隔牆離你比房間近，滑動時走得比較快；停在一間的時候在畫面外面（寬螢幕看得到好幾間，就不放） */
+const POST_SPEED = 1.2;
+const POST_W = 26;
+const posts = computed(() => {
+  if (stageW.value > roomPx.value * 1.9) return [];
+  return [1, 2, 3].flatMap((n) => {
+    const x = stageW.value / 2 + u((n * ROOM_W - viewCenter.value) * POST_SPEED - POST_W / 2);
+    return x > -u(POST_W) && x < stageW.value ? [{ n, src: `${ASSET}view/post-${n}.png`, style: { width: `${u(POST_W)}px`, transform: `translate3d(${x}px, 0, 0)` } }] : [];
+  });
+});
+/** 這間的窗戶看得到、可以有小鳥飛過 */
+const windowLively = (room: RoomId) => pageOn.value && loaded.value && !still.value && !state.calm && !editMode.value && STRIP_ROOMS[viewIdx.value] === room;
+/** 窗外有東西飛過：醒著的寵物轉頭看；窗台上的貓會「喀喀喀」 */
+function onFlyer(room: RoomId, at: { x: number; y: number; kind: "bird" | "star" }) {
+  const x = stripX({ room, x: at.x });
+  for (const k of kitties) {
+    if (!k.cat.value || k.me.room !== room || k.kind.value === "ferret") continue;
+    k.watchBird(x, at.y, at.kind === "bird");
+  }
+}
 
 // ===== 住在小屋的他 =====
 const charactersStore = useCharactersStore();
@@ -697,6 +733,7 @@ const catDeps = {
   residentSpot: () => ({ room: life.me.room, x: life.me.x, y: life.me.y }),
   residentKey: computed(() => `${life.me.room}:${life.me.x}:${life.me.y}`),
   inView: (room: RoomId) => STRIP_ROOMS[viewIdx.value] === room,
+  hides: (room: RoomId, kind: string, w: number, h: number) => hideSpots(room, roomItems.value[room], blockMaps.value.pet[room], w, h, kind === "cat"),
   unownedFinds: () => decorDefs.value.filter((d) => d.catOnly && !(d.id in state.decor)).map((d) => ({ id: d.id, name: d.name })),
   grantFind: (id: string) => {
     state.decor = { ...state.decor, [id]: true };
@@ -781,7 +818,7 @@ function onPadTap() {
 // ----- 直接跟牠互動：點了冒小選單、抱起來放到別處、玩玩具 -----
 
 /** 牠頭上的小選單 */
-const petMenu = ref<{ id: string; mode: "main" | "trick" | "cage" } | null>(null);
+const petMenu = ref<{ id: string; mode: "main" | "trick" | "play" | "cage" } | null>(null);
 /** 手指放下去之前選單是不是就開著（再點一次是收起來） */
 let menuWas = "";
 /** 正在被抱著的那隻 */
@@ -813,22 +850,33 @@ function onPetPress(k: HouseCat) {
 function onPetTap(k: HouseCat) {
   const c = k.cat.value;
   if (editMode.value || !c || k.tap()) return;
+  if (seek.playing.value) {
+    if (seek.pet.value === k) seek.spotted();
+    return;
+  }
+  // 自己躲起來的：被你找到了
+  if (k.hiding.value) {
+    k.popOut();
+    play.showNotice(`找到${c.name}了！`);
+    return;
+  }
   k.react();
   if (menuWas !== c.id) petMenu.value = { id: c.id, mode: "main" };
   menuWas = "";
 }
-function onPetMenu(k: HouseCat, what: "care" | "play" | "come" | "trick") {
+function onPetMenu(k: HouseCat, what: PetMenuPick) {
   const c = k.cat.value;
   if (!c) return;
-  if (what === "trick") {
-    petMenu.value = { id: c.id, mode: "trick" };
+  if (what === "trick" || what === "play") {
+    petMenu.value = { id: c.id, mode: what };
     return;
   }
   petMenu.value = null;
   if (what === "care") openCatSheet(c.id);
   else if (what === "come") {
     if (!k.come(frontSpot()) && k.listless.value) play.showNotice(`${c.name}沒精神，不想動`);
-  } else startToy(k);
+  } else if (what === "hide") startSeek(k);
+  else startToy(k);
 }
 function onPetTrick(k: HouseCat, t: TrickDef) {
   const c = k.cat.value;
@@ -872,6 +920,11 @@ const dropOn = computed(() => {
   const x = stripX(k.me);
   const y = k.me.y - k.lift.value - 5;
   return dropZones.value.find((z) => x > z.x - 7 && x < z.x + z.w + 7 && y > z.y - 9 && y < z.y + z.h + 9) ?? null;
+});
+/** 抱著牠停在哪件家具上面（沙發、床、窗台）：放手就待在那裡 */
+const heldOn = computed(() => {
+  const k = heldPet.value;
+  return k?.on.value ? roomItems.value[k.me.room].find((i) => i.id === k.on.value)?.name : undefined;
 });
 /** 放手的時候在哪一個上面（heldPet 清掉之後就算不出來了，先記著） */
 let droppedOn: DropZone | null = null;
@@ -929,6 +982,44 @@ function endToy(score: number) {
   const why = pets.care(c.id, "play");
   k.refreshLevels();
   play.showNotice(why ?? `${c.name}玩得很開心，心情變好了`);
+}
+
+// ----- 躲貓貓 -----
+/** 晃一下的家具：先清掉再設，同一件連晃兩次也看得到 */
+const rustleKey = ref<string | null>(null);
+let rustleTimer: ReturnType<typeof setTimeout> | null = null;
+function rustle(room: RoomId, id: string) {
+  if (rustleTimer) clearTimeout(rustleTimer);
+  rustleKey.value = null;
+  void nextTick(() => (rustleKey.value = `${room}:${id}`));
+  rustleTimer = setTimeout(() => (rustleKey.value = null), 460);
+}
+const seek = useHideSeek({
+  spots: (k, room) => {
+    const a = walkerArt(k.cat.value?.species ?? "cat", k.cat.value?.color);
+    return catDeps.hides(room, k.kind.value, a.w, a.h);
+  },
+  viewing: () => STRIP_ROOMS[viewIdx.value],
+  rustle,
+  tattle: (text) => {
+    if (isHome.value && !lying.value && !soaking.value) play.speak(`小聲說：${text}`, 3200);
+  },
+  done: (k, found, misses, spot) => {
+    const c = k.cat.value;
+    if (!c) return;
+    scrollToRoom(stripIndex(spot.room));
+    const why = pets.care(c.id, "play");
+    k.refreshLevels();
+    const how = !found ? `${c.name}等不及，自己從${spot.where}跳出來了` : misses === 0 ? `一次就找到！${c.name}躲在${spot.where}` : `找到了！${c.name}躲在${spot.where}`;
+    play.showNotice(why ? how : `${how}，心情變好了`, true);
+  },
+});
+function startSeek(k: HouseCat) {
+  const c = k.cat.value;
+  if (!c || toyPet.value || seek.playing.value) return;
+  menuOpen.value = false;
+  play.closeMenu();
+  if (!seek.start(k)) play.showNotice(k.listless.value ? `${c.name}沒精神，不想玩` : k.mode.value === "free" ? `${c.name}找不到地方躲` : `${c.name}正在忙，等一下再玩`);
 }
 
 /** 牠或要去的地方在畫面上（走出畫面的路上還看得到，要繼續畫） */
@@ -1530,6 +1621,20 @@ const meVisible = computed(() => {
   return x > -20 && x < stageW.value + 20;
 });
 
+/** 洗澡時把浴簾拉上：蓋在他和浴缸中間，看得到裡面的影子。浴簾、浴缸搬開了就不拉 */
+const curtain = computed(() => {
+  if (!isHome.value || life.walking.value || life.act.value !== "shower" || editMode.value) return null;
+  const bath = roomItems.value.bath;
+  const it = bath.find((i) => i.id === "curtain");
+  const tub = bath.find((i) => i.id === "bathtub");
+  if (!it || !tub || Math.abs(it.x - tub.x) > 6 || Math.abs(it.y + it.h - tub.y) > 8) return null;
+  const skin = roomSkins.value.bath?.curtain;
+  return {
+    src: skin ? `${ASSET}skins/bath/curtain/${skin}-closed.png` : `${ASSET}bath/items/curtain-closed.png`,
+    style: { left: `${u(stripX({ room: "bath", x: it.x }))}px`, top: `${u(it.y)}px`, width: `${u(it.w)}px`, height: `${u(it.h)}px`, zIndex: zOf(tub.depth) - 1 },
+  };
+});
+
 /** 他排在哪一層：靠牆那排家具（書桌、書櫃、門）永遠在他後面；泡澡時在浴缸後面、坐椅子時在椅子和書桌中間 */
 const meZ = computed(() => {
   const room = life.me.room;
@@ -1581,7 +1686,11 @@ function pickOption(app: string) {
   else emit("navigate", app);
 }
 
-function onItemClick(it: { room: RoomId; id: string; name: string; action?: FurnitureAction }) {
+function onItemClick(it: { room: RoomId; id: string; name: string; on?: string; action?: FurnitureAction }) {
+  if (seek.playing.value) {
+    seek.guess(it.room, it.id, it.on);
+    return;
+  }
   if (editMode.value || !it.action) return;
   // 信箱裡有今天的信：這次點是收信，不打開訊息
   if (it.room === "living" && it.id === "mailbox" && chores.mailReady.value && chores.takeMail()) return;
@@ -2106,6 +2215,7 @@ function stopTimers() {
 
 /** App 切到背景、螢幕關掉：他停下來、計時器全停；回來再繼續 */
 function onVisibilityChange() {
+  pageOn.value = !document.hidden;
   if (document.hidden) {
     life.pause();
     petMenu.value = heldPet.value = null;
@@ -2128,6 +2238,8 @@ function onVisibilityChange() {
   });
 }
 let started = false;
+/** 畫面在前景（切到背景時窗外也停） */
+const pageOn = ref(true);
 
 onMounted(async () => {
   measure();
@@ -2279,6 +2391,19 @@ function labelStyle(room: RoomId, it: RenderItem) {
         class="ph-room"
         :style="{ left: `${idx * roomPx}px`, width: `${roomPx}px` }"
       >
+        <!-- 窗外：墊在窗框後面 -->
+        <HouseWindow
+          v-for="win in roomItems[room].filter((i) => i.id === 'window')"
+          :key="win.id"
+          :room="room"
+          :asset="ASSET"
+          :scale="s"
+          :win="win"
+          :scene="scene"
+          :pan="panOf(room, viewCenter)"
+          :lively="windowLively(room)"
+          @flyer="onFlyer(room, $event)"
+        />
         <HouseRoom
           :room="room"
           :asset="ASSET"
@@ -2288,6 +2413,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :edit-mode="editMode"
           :dragging="dragging"
           :flash-key="flashKey"
+          :rustle-key="rustleKey"
+          :seeking="seek.playing.value"
           :scene="scene"
           :has-mail="hasMail"
           :skins="roomSkins[room]"
@@ -2411,6 +2538,11 @@ function labelStyle(room: RoomId, it: RenderItem) {
       >
         <i></i><i></i><i></i>
       </div>
+
+      <!-- 拉上的浴簾 -->
+      <Transition name="ph-curtain">
+        <img v-if="curtain" class="ph-curtain" :src="curtain.src" :style="curtain.style" alt="" draggable="false" />
+      </Transition>
 
       <!-- 浴缸裡的水、泡泡：在他和浴缸前面；他還在走過來時水龍頭開著 -->
       <div v-if="isHome && bathView && !editMode" class="ph-bath" :class="{ 'is-offscreen': bathView.offscreen }" :style="bathView.style" aria-hidden="true">
@@ -2544,7 +2676,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
             @trick="onPetTrick(k, $event)"
           />
         </template>
-        <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" @hint="toyHint = $event" @end="endToy" />
+        <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" :blocks="blockMaps.pet[toyPet.me.room]" @hint="toyHint = $event" @end="endToy" />
       </template>
 
       <!-- 他留給你的東西：點了收下 -->
@@ -2563,8 +2695,23 @@ function labelStyle(room: RoomId, it: RenderItem) {
       </template>
     </div>
 
+    <!-- 房間中間的隔牆：離你最近，滑動時從眼前掠過 -->
+    <img v-for="p in posts" :key="`post-${p.n}`" class="ph-post" :src="p.src" :style="p.style" alt="" aria-hidden="true" draggable="false" />
+
     <!-- 時間的光線（multiply：白色＝不變） -->
-    <div v-if="tintOn" class="ph-tint" :style="{ background: tint }" aria-hidden="true"></div>
+    <div v-if="lightOn && loaded" class="ph-light" :class="`is-${scene}`" aria-hidden="true">
+      <div class="ph-light-strip" :style="{ width: `${stripPx}px`, transform: `translate3d(${stripOffset - scrollX}px, 0, 0)` }">
+        <HouseLight v-for="(l, idx) in lights" :key="l.room" :room="l.room" :items="roomItems[l.room]" :state="l.state" :floor-top="floorTop(l.room)" :style="{ left: `${idx * roomPx}px`, width: `${roomPx}px`, height: `${u(ROOM_H)}px` }" />
+      </div>
+    </div>
+
+    <!-- 躲貓貓：閉上眼睛數三下 -->
+    <Transition name="ph-eyes">
+      <div v-if="seek.stage.value === 'count'" class="ph-eyes" aria-hidden="true">
+        <span></span><span></span>
+        <b :key="seek.count.value">{{ seek.count.value }}</b>
+      </div>
+    </Transition>
 
     <!-- 介面 -->
     <div class="ph-ui">
@@ -2626,8 +2773,12 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <button class="ph-edit-btn is-primary" @click="finishEdit">完成</button>
       </div>
       <!-- 在玩、抱著牠：下面換成怎麼玩 -->
+      <div v-else-if="seek.playing.value" class="ph-edit-bar">
+        <span class="ph-edit-text" aria-live="polite">{{ seek.line.value }}</span>
+        <button class="ph-edit-btn is-primary" @click="seek.quit()">不玩了</button>
+      </div>
       <div v-else-if="toyPet || heldPet" class="ph-edit-bar">
-        <span class="ph-edit-text" aria-live="polite">{{ toyPet ? toyHint : dropOn ? `放手：${dropOn.label}` : "拖到浴缸、碗、貓砂盆上再放手；拖到邊邊會換房間" }}</span>
+        <span class="ph-edit-text" aria-live="polite">{{ toyPet ? toyHint : dropOn ? `放手：${dropOn.label}` : heldOn ? `放手：放在${heldOn}上` : "拖到浴缸、碗、貓砂盆上再放手；拖到邊邊會換房間" }}</span>
         <button v-if="toyPet" class="ph-edit-btn is-primary" @click="toyRef?.finish()">不玩了</button>
       </div>
       <template v-else>
@@ -3159,6 +3310,26 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-steam i:nth-child(2) { left: -3px; animation-delay: 0.66s; }
 .ph-steam i:nth-child(3) { left: 9px; animation-delay: 1.32s; }
 
+/* 浴簾：從左邊收著的那一疊拉開 */
+.ph-curtain {
+  position: absolute;
+  max-width: none;
+  transform-origin: 0 0;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.ph-curtain-enter-active,
+.ph-curtain-leave-active {
+  transition: transform 620ms steps(9);
+}
+
+.ph-curtain-enter-from,
+.ph-curtain-leave-to {
+  transform: scaleX(0.24);
+}
+
 /* 浴缸裡的水和泡泡：排在浴缸前面 */
 .ph-bath {
   position: absolute;
@@ -3186,12 +3357,108 @@ function labelStyle(room: RoomId, it: RenderItem) {
   animation: ph-bath-bubble 2.8s steps(14) infinite;
 }
 
-/* ===== 浴室 ===== */
-.ph-tint {
+/* ===== 隔牆、光線 ===== */
+.ph-post {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  max-width: none;
+  will-change: transform;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.ph-light {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   mix-blend-mode: multiply;
   pointer-events: none;
+}
+
+/* 橫條外面（寬螢幕兩邊）也一樣暗 */
+.ph-light.is-dusk {
+  background: #f0cbb8;
+}
+
+.ph-light.is-night {
+  background: #a8afdb;
+}
+
+.ph-light-strip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  will-change: transform;
+}
+
+.ph-light-strip canvas {
+  position: absolute;
+  top: 0;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+/* ===== 躲貓貓：眼皮 ===== */
+.ph-eyes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.ph-eyes span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50.5%;
+  background: #2b1e1b;
+  transition: transform 240ms steps(6);
+}
+
+.ph-eyes span:nth-child(1) {
+  top: 0;
+}
+
+.ph-eyes span:nth-child(2) {
+  bottom: 0;
+}
+
+.ph-eyes-enter-from span:nth-child(1),
+.ph-eyes-leave-to span:nth-child(1) {
+  transform: translateY(-100%);
+}
+
+.ph-eyes-enter-from span:nth-child(2),
+.ph-eyes-leave-to span:nth-child(2) {
+  transform: translateY(100%);
+}
+
+.ph-eyes-enter-active,
+.ph-eyes-leave-active {
+  transition: opacity 240ms;
+}
+
+.ph-eyes b {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  color: #fff3c4;
+  font-size: 72px;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  animation: ph-count 700ms steps(8) both;
+}
+
+.ph-eyes-leave-active b {
+  visibility: hidden;
+}
+
+@keyframes ph-count {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+  30%, 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
 /* ===== 介面 ===== */

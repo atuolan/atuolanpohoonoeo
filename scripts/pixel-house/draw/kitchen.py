@@ -243,8 +243,8 @@ def build():
 
     r.add("tiles", "磁磚牆面", tiles(), 0, y=90, at=(0, 90, 96, 37), raw=True)
     # 牆上
-    r.add("window", "窗戶", C.window(34, 31, seed=7), 6, y=51)
-    r.variant("window", "night", C.window(34, 31, night=True, seed=7))
+    r.add("window", "窗戶", C.window(34, 31), 6, y=51)
+    r.variant("window", "night", C.window(34, 31, night=True))
     r.add("valance", "窗簾盒", valance(38), 4, y=45)
     r.add("spice-rack", "調味料架", shelf_with([jar("r1", "wh", "y3"), jar("b2", "wh", "pk3"), jar("g2", "wh", "o1")], 26), 43, bottom=69)
     r.add("canister-shelf", "罐子架", shelf_with([bowls(), C.mug("y1", "y2")], 26), 43, bottom=86)
