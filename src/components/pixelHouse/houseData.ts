@@ -19,14 +19,6 @@ export const ROOM_NAMES: Record<RoomId, string> = {
   bath: "浴室",
 };
 
-/** 前排（y ≥ 這個）和後排之間走這條直的走道，比較不會穿過家具 */
-export const ROOM_CORRIDOR: Record<RoomId, number> = {
-  living: 92,
-  bedroom: 72,
-  kitchen: 124,
-  bath: 85,
-};
-
 // ===== 家具 =====
 
 /**
@@ -68,15 +60,15 @@ export function itemZone(room: RoomId, id: string, defaultBottom: number, floorT
 /** 平貼在地上的（地毯、浴墊）：永遠在其他家具和他的下面 */
 export const FLAT_ITEMS: Record<RoomId, string[]> = {
   living: ["rug"],
-  bedroom: ["rug"],
+  bedroom: ["rug", "floor-cushion", "cat-feather"],
   kitchen: [],
   bath: ["bath-mat"],
 };
 
-/** 排前後時往前挪幾格：椅子的腳比桌腳高一點，但畫的時候是擺在桌子前面 */
+/** 排前後時往前挪幾格：椅子的腳比桌腳高一點，但畫的時候是擺在桌子前面（書桌的椅子和書桌之間要坐得下他） */
 export const DEPTH_BIAS: Record<RoomId, Record<string, number>> = {
   living: {},
-  bedroom: {},
+  bedroom: { chair: 3 },
   kitchen: { "chair-left": 2, "chair-right": 2 },
   bath: {},
 };
@@ -244,6 +236,8 @@ export interface ActDef {
   lie?: [number, number];
   /** 到了之後往上提幾格（坐在浴缸裡，頭要露出缸緣） */
   lift?: number;
+  /** 坐在這件家具上面、面向你（沙發、床尾）：腳縮短一截、排在它前面 */
+  on?: string;
   /** 坐在這件家具上（椅子）：這件畫在他前面，他往下坐一點、腳藏起來（從背後看只露出椅背上面）。這件家具不在就站著 */
   seat?: string;
 }
@@ -251,17 +245,20 @@ export interface ActDef {
 /** 坐下時往下移多少、藏起來多少（都是他身高的幾成）：紙娃娃的腳大約是下面四分之一 */
 export const SEAT_DROP = 0.1;
 export const SEAT_LEGS = 0.25;
+/** 坐在沙發上（正面）：上半身留幾成、腳留幾成，中間那一截（大腿）朝著你，看不到 */
+export const SIT_BODY = 33 / 41;
+export const SIT_FEET = 5 / 41;
 
 export const ACTS: Record<string, ActDef> = {
   tv: { room: "living", x: 81, y: 158, anchor: "tv", pose: "back", label: "看電視" },
   game: { room: "living", x: 79, y: 162, anchor: "tv", pose: "back", label: "打電動" },
-  sofa: { room: "living", x: 47, y: 252, anchor: "sofa", pose: "phone", label: "窩沙發滑手機" },
+  sofa: { room: "living", x: 47, y: 246, anchor: "sofa", pose: "phone", label: "窩沙發滑手機", on: "sofa" },
   workout: { room: "living", x: 101, y: 253, anchor: "dumbbell", pose: "happy", label: "運動中", hop: true },
   door: { room: "living", x: 114, y: 160, anchor: "door", pose: "back", label: "等外送" },
   // 坐在書桌前的電競椅上（椅子中間；椅子搬了跟著走）
   pc: { room: "bedroom", x: 63, y: 157, anchor: "chair", pose: "back", label: "打電腦", seat: "chair" },
   read: { room: "bedroom", x: 20, y: 160, anchor: "bookshelf", pose: "back", label: "找書看" },
-  bedphone: { room: "bedroom", x: 66, y: 252, anchor: "bed", pose: "phone", label: "滑手機" },
+  bedphone: { room: "bedroom", x: 36, y: 238, anchor: "bed", pose: "phone", label: "坐在床邊滑手機", on: "bed" },
   daze: { room: "bedroom", x: 92, y: 196, pose: "sad", label: "發呆" },
   sleep: { room: "bedroom", x: 72, y: 252, anchor: "bed", pose: "sleep", label: "睡覺中", lie: [36, 229] },
   cook: { room: "kitchen", x: 78, y: 158, anchor: "stove", pose: "back", label: "煮飯中", steam: [77, 108] },

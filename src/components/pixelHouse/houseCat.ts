@@ -767,8 +767,10 @@ export interface CatActDef {
   label: string;
   /** 原地跳（玩耍） */
   hop?: boolean;
-  /** 在地板上面（窗台）：先走到下面，再跳上去；離開時先跳下來 */
+  /** 很高、很窄的地方（窗台）：只有貓會去，在上面不會翻肚子 */
   perch?: boolean;
+  /** 在哪件家具上面：先走到前面，再跳上去；離開時先跳下來 */
+  on?: string;
 }
 
 /** 跳上窗台前、跳下來後站的地方（靠牆的地板） */
@@ -776,22 +778,22 @@ export const PERCH_FLOOR_Y = 162;
 
 /** 固定位置的事。「蹭他」和「跟著他」的位置是他現在在哪，另外算 */
 export const CAT_ACTS: Record<string, CatActDef> = {
-  "nap-sofa": { room: "living", x: 30, y: 236, anchor: "sofa", pose: "sleep", label: "在沙發上睡覺" },
+  "nap-sofa": { room: "living", x: 30, y: 236, anchor: "sofa", pose: "sleep", on: "sofa", label: "在沙發上睡覺" },
   "nap-rug": { room: "living", x: 92, y: 272, anchor: "rug", pose: "sleep", label: "在地毯上打盹" },
   "sit-living": { room: "living", x: 30, y: 192, pose: "sit", label: "坐著發呆" },
   "play-living": { room: "living", x: 96, y: 184, pose: "sit", label: "自己玩", hop: true },
   "sit-kitchen": { room: "kitchen", x: 40, y: 186, pose: "sit", label: "看你們煮什麼" },
   // 臉對著碗的中間，腳站在碗的前緣：疊在前面的碗會蓋住嘴巴、下巴和前腳，看起來是低頭埋進碗裡
   eat: { room: "kitchen", x: 94, y: 191, pose: "eat", label: "吃飯" },
-  "nap-bed": { room: "bedroom", x: 50, y: 230, anchor: "bed", pose: "sleep", label: "在床上睡覺" },
+  "nap-bed": { room: "bedroom", x: 50, y: 230, anchor: "bed", pose: "sleep", on: "bed", label: "在床上睡覺" },
   "nap-bedroom-rug": { room: "bedroom", x: 46, y: 266, anchor: "rug", pose: "sleep", label: "在地毯上打盹" },
   "sit-bedroom": { room: "bedroom", x: 60, y: 174, pose: "sit", label: "坐著發呆" },
   "sit-bath": { room: "bath", x: 50, y: 248, anchor: "bath-mat", pose: "sit", label: "坐在浴墊上" },
   // 窗台：盆栽和花瓶中間那一小塊（跟著窗戶走）
-  "sill-living": { room: "living", x: 38, y: 91, anchor: "window", pose: "sit", label: "在窗台看外面", perch: true },
-  "sill-bedroom": { room: "bedroom", x: 67, y: 87, anchor: "window", pose: "sit", label: "在窗台看外面", perch: true },
+  "sill-living": { room: "living", x: 38, y: 91, anchor: "window", pose: "sit", label: "在窗台看外面", perch: true, on: "window" },
+  "sill-bedroom": { room: "bedroom", x: 67, y: 87, anchor: "window", pose: "sit", label: "在窗台看外面", perch: true, on: "window" },
   // 臥室的懶骨頭上面；大門口（他不在家的時候特別常去等）
-  "nap-beanbag": { room: "bedroom", x: 113, y: 261, anchor: "beanbag", pose: "sleep", label: "窩在懶骨頭上" },
+  "nap-beanbag": { room: "bedroom", x: 113, y: 261, anchor: "beanbag", pose: "sleep", on: "beanbag", label: "窩在懶骨頭上" },
   "sit-door": { room: "living", x: 110, y: 166, anchor: "door", pose: "sit", label: "在門口等" },
   // 廚房餐桌前面的地上、浴室的浴墊上：午睡也會換地方
   "nap-kitchen": { room: "kitchen", x: 64, y: 268, pose: "sleep", label: "在廚房地上打盹" },

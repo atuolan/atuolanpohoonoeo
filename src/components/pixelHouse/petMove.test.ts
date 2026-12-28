@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chooseGait, GAIT_SPEED, paceRoute, routeLength, segSpot, spotDist, type PetLeg } from "./petMove";
-import { planRoute, type Spot } from "./houseLogic";
+import type { Spot } from "./houseLogic";
+import { planRoute } from "./housePath";
 import { comeChance, HEART_EVERY, LEAVE_AT, likes, newSession, stroke, tricksOf, WARN_AT } from "./petMood";
 
 const A: Spot = { room: "living", x: 20, y: 172 };

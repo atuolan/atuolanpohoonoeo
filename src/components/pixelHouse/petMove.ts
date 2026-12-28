@@ -1,13 +1,13 @@
 /**
- * 寵物怎麼移動：這趟用走的、小跑還是狂奔，起步慢慢加速、停下來慢慢減速，跳上跳下窗台。
+ * 寵物怎麼移動：這趟用走的、小跑還是狂奔，起步慢慢加速、停下來慢慢減速，跳上跳下窗台、沙發。
  * 只算數字（純函式），位置的補間交給 CSS；腳步照同一個速度算，所以腳不會在地上滑。
  */
 import { JUMP_DOWN, JUMP_UP, type Gait, type Kind } from "./petAnim/clips";
 import { stripIndex, type Spot } from "./houseLogic";
 import { ROOM_W } from "./houseData";
 
-/** 一段路；jump = 跳上（up）跳下（down）窗台 */
-export type PetLeg = Spot & { jump?: "up" | "down" };
+/** 一段路；jump = 跳上（up）跳下（down）家具，on = 跳到哪件上面 */
+export type PetLeg = Spot & { jump?: "up" | "down"; on?: string };
 
 /** 速度（房間格子／秒） */
 export const GAIT_SPEED: Record<Kind, Record<Gait, number>> = {
@@ -37,6 +37,7 @@ export interface Seg {
   v1: number;
   dx: number;
   jump?: "up" | "down";
+  on?: string;
 }
 
 const sx = (s: Spot) => stripIndex(s.room) * ROOM_W + s.x;
@@ -77,7 +78,7 @@ export function paceRoute(from: Spot, legs: PetLeg[], speed: number): Seg[] {
     const dx = sx(p.b) - sx(p.a);
     const to: Spot = { room: p.b.room, x: p.b.x, y: p.b.y };
     if (p.b.jump) {
-      out.push({ to, ms: (p.b.jump === "up" ? JUMP_UP : JUMP_DOWN).fly, ease: p.b.jump === "up" ? "out" : "in", v0: 0, v1: 0, dx, jump: p.b.jump });
+      out.push({ to, ms: (p.b.jump === "up" ? JUMP_UP : JUMP_DOWN).fly, ease: p.b.jump === "up" ? "out" : "in", v0: 0, v1: 0, dx, jump: p.b.jump, ...(p.b.on ? { on: p.b.on } : {}) });
       return;
     }
     const first = i === 0 || !!real[i - 1].b.jump;

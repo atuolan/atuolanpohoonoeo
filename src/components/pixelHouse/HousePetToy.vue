@@ -8,8 +8,9 @@
  *
  * 省電：只有正在玩的時候才開計時器和 requestAnimationFrame；羽毛和球都停住時就不排下一格。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ROOM_W, STRIP_ROOMS, type RoomId } from "./houseData";
+import { LAYER, zOf } from "./houseDepth";
 import { pixelSvg } from "./pixelArt";
 import { stepBall, throwBall, type Ball } from "./petTouch";
 import { stripX } from "./useHouseResident";
@@ -238,6 +239,7 @@ function paintBall() {
   const el = toyEl.value;
   if (!el) return;
   el.style.opacity = phase === "carry" ? "0" : "1";
+  el.style.zIndex = String(phase === "hand" ? LAYER.held : zOf(ball.y));
   el.style.transform = `translate3d(${u(left + ball.x)}px, ${u(ball.y - ball.z)}px, 0) translate(-50%, -100%) rotate(${Math.round(spin / 45) * 45}deg)`;
   const sh = shadowEl.value;
   if (!sh) return;
@@ -426,15 +428,14 @@ onBeforeUnmount(() => {
     k.playEnd();
   }
 });
-
-const pad = computed(() => ({ left: `${u(left)}px`, width: `${u(ROOM_W)}px` }));
 </script>
 
 <template>
-  <div class="hpt" @pointerdown.stop="down" @pointermove="move" @pointerup="up" @pointercancel="up" @click.stop>
-    <div class="hpt-pad" :style="pad"></div>
+  <!-- 外層不能有 z-index：球要跟家具、寵物排在同一條順序裡（滾到沙發後面就被沙發擋住） -->
+  <div class="hpt">
+    <div class="hpt-pad" :style="{ zIndex: LAYER.pad }" @pointerdown.stop="down" @pointermove="move" @pointerup="up" @pointercancel="up" @click.stop></div>
     <template v-if="isBall">
-      <span ref="shadowEl" class="hpt-shadow" :style="{ width: `${u(BALL_W)}px`, height: `${u(1.6)}px` }"></span>
+      <span ref="shadowEl" class="hpt-shadow" :style="{ zIndex: LAYER.mark, width: `${u(BALL_W)}px`, height: `${u(1.6)}px` }"></span>
       <img ref="toyEl" class="hpt-toy" :src="BALL_SVG" :style="{ width: `${u(BALL_W)}px` }" alt="" draggable="false" />
     </template>
     <template v-else>
@@ -443,7 +444,7 @@ const pad = computed(() => ({ left: `${u(left)}px`, width: `${u(ROOM_W)}px` }));
         <path class="hpt-rod-edge" fill="none" :d="`M0 0 L${u(26)} ${u(36)}`" />
         <path class="hpt-rod" fill="none" :d="`M0 0 L${u(26)} ${u(36)}`" />
       </svg>
-      <img ref="toyEl" class="hpt-toy" :src="FEATHER" :style="{ width: `${u(9 * (6 / 11) * 1.25)}px` }" alt="" draggable="false" />
+      <img ref="toyEl" class="hpt-toy hpt-feather" :src="FEATHER" :style="{ width: `${u(9 * (6 / 11) * 1.25)}px` }" alt="" draggable="false" />
     </template>
   </div>
 </template>
@@ -452,15 +453,16 @@ const pad = computed(() => ({ left: `${u(left)}px`, width: `${u(ROOM_W)}px` }));
 .hpt {
   position: absolute;
   inset: 0;
-  z-index: 8;
-  touch-action: none;
-  cursor: grab;
+  pointer-events: none;
 }
 
+/* 接手指的透明板：整條房間都接（丟球會甩出去） */
 .hpt-pad {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
 }
 
 .hpt-toy,
@@ -487,6 +489,12 @@ const pad = computed(() => ({ left: `${u(left)}px`, width: `${u(ROOM_W)}px` }));
 
 .hpt-line {
   overflow: visible;
+}
+
+/* 拿在你手上的：在所有東西前面 */
+.hpt-line,
+.hpt-feather {
+  z-index: 1700;
 }
 
 .hpt-string {

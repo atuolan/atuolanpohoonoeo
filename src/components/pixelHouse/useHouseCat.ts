@@ -23,7 +23,6 @@ import {
   CAT_WANDER_LABEL,
   pickWanderSpot,
   hungryBelow,
-  PERCH_FLOOR_Y,
   pickCatFind,
   pickCatAct,
   type CatCare,
@@ -32,7 +31,10 @@ import {
 } from "./houseCat";
 import { ROOM_W, STRIP_ROOMS, type RoomId, type Scene } from "./houseData";
 import { countDaily, dailyLeft, loadHouseLifeState, rollDay, saveHouseLifeState } from "./houseLife";
-import { clampWalkable, followAnchor, planRoute, type Spot } from "./houseLogic";
+import { useDepth } from "./houseDepth";
+import { clampWalkable, followAnchor, type Spot } from "./houseLogic";
+import { nearestFree, planRoute, WALK_TOP, type Block } from "./housePath";
+import { groundBy, openSpot, supportAt, supportOf, type PlacedItem } from "./houseSpots";
 import { PetAnimator, type Posture, type Region } from "./petAnim/animator";
 import { clipMs, JUMP_DOWN, JUMP_UP, LEAP, type ClipName, type Gait, type Kind } from "./petAnim/clips";
 import { rigOf, traitsOf, type RiggedSpecies } from "./petAnim";
@@ -45,6 +47,8 @@ import { stripX } from "./useHouseResident";
 import { earnCoins } from "./wardrobeShop";
 
 type Pos = { x: number; y: number };
+/** 要去的地方；on = 在哪件家具上面 */
+type Aim = Spot & { on?: string };
 export type CatFx = "heart" | "bubble" | "note" | "annoyed" | "question";
 
 const FX_MS = 1600;
@@ -80,6 +84,10 @@ export function useHouseCat(
     calm: Ref<boolean>;
     current: (room: RoomId) => Record<string, Pos>;
     defaults: (room: RoomId) => Record<string, Pos>;
+    /** 這間的家具（現在的位置和前後）、走路要繞開的地方、東西腳底在哪幾列（踩過時換前後） */
+    items: (room: RoomId) => PlacedItem[];
+    blocks: (room: RoomId) => Block[];
+    lines: (room: RoomId) => number[];
     /** 他在家嗎、在睡覺嗎、現在站哪 */
     residentHome: Ref<boolean>;
     residentAsleep: Ref<boolean>;
@@ -127,6 +135,25 @@ export function useHouseCat(
   const away = ref(false);
   /** 睡著了（頭上冒 zZ） */
   const asleep = ref(false);
+  /** 在哪件家具上面（沙發、床、窗台）；null = 在地上 */
+  const on = ref<string | null>(null);
+  /** 走路、跳的途中排在第幾列 */
+  const tween = useDepth(me.y);
+  const itemOf = (room: RoomId, id: string) => deps.items(room).find((i) => i.id === id);
+  /** 排前後用的那一列：在家具上面就跟著那件，不然看腳踩在哪 */
+  const depth = computed(() => {
+    const it = on.value && !walking.value ? itemOf(me.room, on.value) : undefined;
+    return it ? it.depth === -1 ? me.y : it.depth : tween.depth.value;
+  });
+  /** 在很高的地方（窗台、冰箱上） */
+  const upHigh = () => !!on.value && !!supportOf(me.room, on.value)?.high;
+  const isCat = () => kind.value === "cat";
+  /** 站到某個地方（不走過去） */
+  function put(at: Aim) {
+    Object.assign(me, { room: at.room, x: at.x, y: at.y });
+    on.value = at.on ?? null;
+    tween.set(me.y);
+  }
   /** 正在走的這一段從哪出發（走出畫面時還看得到，要繼續畫） */
   const leaving = shallowRef<Spot | null>(null);
 
@@ -281,9 +308,9 @@ export function useHouseCat(
       an.want("stand", t);
       return 0;
     }
-    // 窗台很窄：坐著或趴著；地上：坐、趴、站起來聞聞、心情好會翻肚子
+    // 窗台、冰箱上很窄：坐著或趴著；地上：坐、趴、站起來聞聞、心情好會翻肚子
     const list: [Posture, number][] = [["sit", 4], ["loaf", 2]];
-    if (!act0?.perch) {
+    if (!upHigh()) {
       list.push(["stand", 1]);
       if (levels.value.mood > 70) list.push(["belly", 0.8]);
     }
@@ -315,6 +342,7 @@ export function useHouseCat(
     clearTimers();
     if (seg && !seg.s.jump) Object.assign(me, spotNow());
     seg = null;
+    tween.set(me.y);
     moveMs.value = 0;
     leaving.value = null;
     walking.value = false;
@@ -325,6 +353,14 @@ export function useHouseCat(
 
   function move(s: Seg) {
     seg = { from: { ...me }, s, at: now() };
+    const host = on.value ? itemOf(me.room, on.value)?.depth : undefined;
+    if (s.jump) {
+      // 跳起來的時候在兩頭比較前面的那一列；落地之後再照落腳的地方排
+      const to = s.on ? itemOf(s.to.room, s.on)?.depth : undefined;
+      tween.set(Math.max(me.y, s.to.y, host ?? 0, to ?? 0));
+      on.value = s.on ?? null;
+    } else if (host !== undefined) tween.set(host === -1 ? me.y : host);
+    else tween.run(me.y, s.to.y, s.ms, s.ease, deps.lines(s.to.room));
     leaving.value = seg.from;
     moveMs.value = s.ms;
     moveEase.value = EASE_CSS[s.ease];
@@ -346,6 +382,7 @@ export function useHouseCat(
       leaving.value = null;
       moveMs.value = 0;
       if (end) Object.assign(me, { room: end.room, x: end.x, y: end.y });
+      tween.set(me.y);
       walking.value = false;
       if (an?.posture === "move") an.want("stand", now());
       poke();
@@ -396,19 +433,32 @@ export function useHouseCat(
     else go(0);
   }
 
+  /** 地上的一個位置：那裡放了家具、會被前面的家具擋住，就換到旁邊看得到的地方 */
+  function open(at: Spot): Spot {
+    const a = walkerArt(cat.value?.species ?? "cat", cat.value?.color);
+    return openSpot(at.room, at, a.w, a.h, deps.items(at.room), deps.blocks(at.room));
+  }
+  /** 想去的地方在家具裡面：上得去就跳上去，不然到旁邊 */
+  function aim(at: Spot): Aim {
+    const free = nearestFree(at.room, at, deps.blocks(at.room));
+    if (free.x === at.x && free.y === at.y) return at;
+    const up = supportAt(at.room, at.x, at.y, deps.items(at.room), isCat());
+    return up ? { room: at.room, x: up.x, y: up.y, on: up.id } : free;
+  }
+
   /** 這件事在哪：固定的照設計稿（家具搬了跟著走）；蹭他是他現在站的地方旁邊 */
-  function spotOf(key: string): Spot {
+  function spotOf(key: string): Aim {
     if (key === CAT_RUB || key === CAT_FOLLOW) {
       const r = deps.residentSpot();
       const side = r.x > ROOM_W / 2 ? -14 : 14;
-      return { room: r.room, x: Math.min(Math.max(r.x + side, 10), ROOM_W - 10), y: Math.min(r.y + 3, 276) };
+      return open({ room: r.room, x: Math.min(Math.max(r.x + side, 10), ROOM_W - 10), y: Math.min(r.y + 3, 276) });
     }
     if (key === LITTER_ACT) {
       if (isDog.value) return { room: PAD_SPOT.room, x: PAD_SPOT.x + 8, y: PAD_SPOT.y + 5 };
       return { room: LITTER_SPOT.room, x: LITTER_SPOT.x + 9, y: LITTER_SPOT.y + 5 };
     }
     if (key === URGE_ACT) return { ...me };
-    if (key === CAT_WANDER) return wanderTo ? { ...wanderTo } : { ...me };
+    if (key === CAT_WANDER) return wanderTo ? open(wanderTo) : { ...me };
     // 狗碗在貓碗右邊：站在碗後面一點，頭朝右低下去埋進碗裡（畫面那邊在牠前面再疊一個碗）
     if (key === "eat" && isDog.value) return { room: DOG_BOWL_SPOT.room, x: DOG_BOWL_SPOT.x, y: DOG_BOWL_SPOT.y + 4 };
     // 雪貂的碗在貓碗左邊
@@ -419,7 +469,8 @@ export function useHouseCat(
     // 床的右邊是床尾：往左排（不然第三隻會掉到床外面）
     const nudges = key === "nap-bed" ? BED_NUDGE : SLEEP_NUDGE;
     const nudge = a.pose === "sleep" ? nudges[slot % nudges.length] : 0;
-    return { room: a.room, x: Math.min(Math.max(p.x + nudge, 10), ROOM_W - 10), y: p.y };
+    const at = { room: a.room, x: Math.min(Math.max(p.x + nudge, 10), ROOM_W - 10), y: p.y };
+    return a.on && itemOf(a.room, a.on) ? { ...at, on: a.on } : open(at);
   }
 
   function pickNext(): string {
@@ -476,17 +527,22 @@ export function useHouseCat(
     goTo(pickNext(), undefined, { eager: !deps.calm.value && levels.value.mood > 60 && Math.random() < (c.personality === "playful" ? 0.3 : 0.12) });
   }
 
-  /** 從現在的位置到這件事的路：在窗台上就先跳下來；要去窗台就走到下面再跳上去 */
-  function routeTo(key: string): PetLeg[] {
-    const target = spotOf(key);
-    if (!CAT_ACTS[key]?.perch) return routeSpot(target);
-    const below = { room: target.room, x: target.x, y: PERCH_FLOOR_Y };
-    return [...routeSpot(below), { ...target, jump: "up" }];
-  }
-  function routeSpot(target: Spot): PetLeg[] {
-    if (me.y >= PERCH_FLOOR_Y - 4) return planRoute({ ...me }, target);
-    const from = { room: me.room, x: me.x, y: PERCH_FLOOR_Y };
-    return [{ ...from, jump: "down" }, ...planRoute(from, target)];
+  /** 從現在的位置到這件事的路 */
+  const routeTo = (key: string): PetLeg[] => routeSpot(spotOf(key));
+  /** 在家具上面就先跳下來，繞開家具走過去；要去的地方在家具上面就走到它前面再跳上去 */
+  function routeSpot(target: Aim): PetLeg[] {
+    const legs: PetLeg[] = [];
+    let from: Spot = { ...me };
+    if (on.value) {
+      if (target.on === on.value && target.room === me.room) return [{ room: target.room, x: target.x, y: target.y }];
+      const it = itemOf(me.room, on.value);
+      from = it ? groundBy(me.room, it, me.x, deps.blocks(me.room)) : nearestFree(me.room, me, deps.blocks(me.room));
+      legs.push({ ...from, jump: "down" });
+    }
+    const up = target.on ? itemOf(target.room, target.on) : undefined;
+    if (!up) return [...legs, ...planRoute(from, { room: target.room, x: target.x, y: target.y }, deps.blocks)];
+    const below = groundBy(target.room, up, target.x, deps.blocks(target.room));
+    return [...legs, ...planRoute(from, below, deps.blocks), { room: target.room, x: target.x, y: target.y, jump: "up", on: target.on }];
   }
 
   function goTo(key: string, onArrive?: () => void, opts: { eager?: boolean } = {}) {
@@ -541,7 +597,7 @@ export function useHouseCat(
       away.value = false;
       if (!paused && !dead) {
         // 從大門回來
-        Object.assign(me, spotOf("sit-living"), { x: 112, y: 162 });
+        put({ room: "living", x: 112, y: 162 });
         moveMs.value = 0;
         anim.value?.set("stand", -1);
         facing.value = -1;
@@ -715,7 +771,7 @@ export function useHouseCat(
     const c = cat.value;
     if (!an || !c || sulking || mode.value !== "free" || an.posture === "eat") return;
     an.touch = { region, side };
-    const r = stroke(session, dist, { kind: kind.value, region, affinity: c.affinity, personality: c.personality, canRoll: an.posture !== "belly" && an.posture !== "sleep" && !an.playing && !CAT_ACTS[act.value]?.perch });
+    const r = stroke(session, dist, { kind: kind.value, region, affinity: c.affinity, personality: c.personality, canRoll: an.posture !== "belly" && an.posture !== "sleep" && !an.playing && !upHigh() });
     if (r === "heart") {
       showFx("heart");
       // 摸得夠久才算照顧一次（一次摸只算一次）
@@ -740,7 +796,7 @@ export function useHouseCat(
       const x = me.x + (me.x > ROOM_W / 2 ? -34 : 34);
       legTimer = setTimeout(() => {
         act.value = "here";
-        travel(routeSpot({ room: me.room, ...clampWalkable(x, me.y) }), { eager: true }, () => {
+        travel(routeSpot(open({ room: me.room, ...clampWalkable(x, me.y) })), { eager: true }, () => {
           faceTo(stripX(me) + (x > me.x ? 20 : -20));
           an.perform(kind.value === "cat" ? "groom" : "shake", now());
           resumeLife(12_000);
@@ -770,6 +826,8 @@ export function useHouseCat(
   // ----- 抱起來 -----
 
   let heldAt = 0;
+  /** 放手的地方是家具裡面：落地時改站到旁邊 */
+  let slip: Spot | null = null;
 
   /** 抱起來。回傳有沒有成功 */
   function pickUp(): boolean {
@@ -781,6 +839,8 @@ export function useHouseCat(
       urgeTimer = setTimeout(() => endUrge(), URGE_MS);
     }
     stopLook();
+    slip = null;
+    on.value = null;
     mode.value = "held";
     heldAt = now();
     attend();
@@ -796,8 +856,12 @@ export function useHouseCat(
     if (mode.value !== "held") return;
     const idx = Math.min(STRIP_ROOMS.length - 1, Math.max(0, Math.floor(x / ROOM_W)));
     const rx = Math.min(ROOM_W - 6, Math.max(6, x - idx * ROOM_W));
-    const floor = Math.min(272, Math.max(158, y + 10));
-    Object.assign(me, { room: STRIP_ROOMS[idx], x: rx, y: floor });
+    // 在沙發、床、窗台上面：影子落在那上面，放手就待在那裡
+    const up = supportAt(STRIP_ROOMS[idx], rx, y, deps.items(STRIP_ROOMS[idx]), isCat());
+    const floor = up ? up.y : Math.min(272, Math.max(WALK_TOP, y + 10));
+    on.value = up?.id ?? null;
+    Object.assign(me, { room: STRIP_ROOMS[idx], x: up ? up.x : rx, y: floor });
+    tween.set(floor);
     lift.value = Math.max(2, floor - y);
     moveMs.value = 0;
     anim.value?.pull(dx, dy);
@@ -812,6 +876,11 @@ export function useHouseCat(
   function putDown(onLand?: () => boolean) {
     const an = anim.value;
     if (mode.value !== "held" || !an) return;
+    // 掉到地上、那裡放著家具：滑到旁邊看得到的地方
+    if (!on.value) {
+      const at = nearestFree(me.room, me, deps.blocks(me.room));
+      if (at.x !== me.x || at.y !== me.y) slip = at;
+    }
     const fall = Math.min(360, Math.max(60, Math.sqrt((2 * Math.max(0, lift.value)) / 1100) * 1000));
     moveMs.value = fall;
     moveEase.value = EASE_CSS.in;
@@ -822,6 +891,8 @@ export function useHouseCat(
       if (id !== trip || dead) return;
       mode.value = "free";
       moveMs.value = 0;
+      if (slip) put(slip);
+      slip = null;
       const ms = an.drop(now());
       poke();
       if (onLand?.()) return;
@@ -922,7 +993,7 @@ export function useHouseCat(
   // ----- 寵物之間 -----
 
   /** 可以被打擾：醒著、沒在做要緊的事 */
-  const social = () => ready() && !walking.value && !listless.value && !asleep.value && act.value !== "eat" && act.value !== LITTER_ACT && !CAT_ACTS[act.value]?.perch && anim.value!.posture !== "sleep";
+  const social = () => ready() && !walking.value && !listless.value && !asleep.value && act.value !== "eat" && act.value !== LITTER_ACT && !on.value && anim.value!.posture !== "sleep";
 
   /** 去找另一隻：聞聞鼻子 → 追著玩，或是靠在一起。沒有對象回傳 false */
   function meet(): boolean {
@@ -930,7 +1001,7 @@ export function useHouseCat(
     const other = deps.pack?.().find((o) => o.catId.value !== catId.value && o.social() && Math.abs(STRIP_ROOMS.indexOf(o.me.room) - STRIP_ROOMS.indexOf(me.room)) <= 1);
     if (!an || !other) return false;
     const side = other.me.x > ROOM_W / 2 ? -1 : 1;
-    const spot = { room: other.me.room, x: other.me.x + side * 21, y: Math.min(272, other.me.y + 1) };
+    const spot = nearestFree(other.me.room, { x: other.me.x + side * 21, y: Math.min(272, other.me.y + 1) }, deps.blocks(other.me.room));
     clearTimers();
     act.value = "friend";
     other.hold(20_000);
@@ -985,7 +1056,7 @@ export function useHouseCat(
     if (!an || !ready()) return;
     halt();
     act.value = "friend";
-    travel([{ ...spot, ...clampWalkable(spot.x, spot.y) }], { gait: "run" }, () => {
+    travel(routeSpot(open({ room: spot.room, ...clampWalkable(spot.x, spot.y) })), { gait: "run" }, () => {
       an.perform(pounce ? "pounce" : "hop", now());
       if (!pounce) faceTo(stripX(me) + (me.x > ROOM_W / 2 ? -20 : 20));
       an.settle([["sit", 2], ["loaf", 1], ["belly", 1]], now());
@@ -1025,14 +1096,15 @@ export function useHouseCat(
   /** 這一步做完了嗎（可以下新的指令） */
   const busy = () => walking.value || !!legTimer || !!anim.value?.playing;
 
-  /** 直直跑過去 */
+  /** 跑過去（繞開家具；要去的地方在沙發上就跳上去） */
   function runTo(spot: Spot, gait: Gait, done: () => void) {
-    travel([spot], { gait }, done);
+    travel(routeSpot(aim(spot)), { gait }, done);
   }
   /** 蹲好、屁股扭一扭，撲過去。done(撲到的位置) */
-  function leapTo(spot: Spot, done: () => void, wiggle = true) {
+  function leapTo(at: Spot, done: () => void, wiggle = true) {
     const an = anim.value;
     if (!an) return;
+    const { on: up, ...spot } = aim(at);
     faceTo(stripX(spot));
     const id = ++trip;
     const t = now();
@@ -1044,11 +1116,12 @@ export function useHouseCat(
     legTimer = setTimeout(() => {
       if (id !== trip || dead) return;
       const from = { ...me };
-      move({ to: spot, ms: LEAP.fly, ease: "linear", v0: 0, v1: 0, dx: stripX(spot) - stripX(from), jump: "up" });
+      move({ to: spot, ms: LEAP.fly, ease: "linear", v0: 0, v1: 0, dx: stripX(spot) - stripX(from), jump: "up", on: up });
       legTimer = setTimeout(() => {
         if (id !== trip || dead) return;
         legTimer = null;
         seg = null;
+        tween.set(me.y);
         moveMs.value = 0;
         walking.value = false;
         done();
@@ -1072,7 +1145,7 @@ export function useHouseCat(
     // 一打開就要吃的話，先在廚房坐著，下一次再走去碗那邊（才看得到牠走過去）
     const picked0 = pickNext();
     const first = picked0 === "eat" ? "sit-kitchen" : picked0;
-    Object.assign(me, spotOf(first));
+    put(spotOf(first));
     moveMs.value = 0;
     act.value = first;
     walking.value = false;
@@ -1113,10 +1186,11 @@ export function useHouseCat(
       act.value = "here";
     }
     if (walking.value) {
-      if (CAT_ACTS[act.value] || act.value === CAT_WANDER) Object.assign(me, spotOf(act.value));
+      if (CAT_ACTS[act.value] || act.value === CAT_WANDER) put(spotOf(act.value));
       walking.value = false;
     }
     seg = null;
+    tween.set(me.y);
     moveMs.value = 0;
   }
 
@@ -1243,6 +1317,7 @@ export function useHouseCat(
       const at = spotNow();
       if (seg && !seg.s.jump) Object.assign(me, at);
       seg = null;
+      tween.set(me.y);
       moveMs.value = 0;
     }
     if (legTimer) clearTimeout(legTimer);
@@ -1313,6 +1388,8 @@ export function useHouseCat(
     isDog,
     onWalk,
     me,
+    on,
+    depth,
     act,
     walking,
     facing,
@@ -1335,6 +1412,7 @@ export function useHouseCat(
     anim,
     cell,
     setWaker,
+    put,
     refreshLevels,
     start,
     pause,

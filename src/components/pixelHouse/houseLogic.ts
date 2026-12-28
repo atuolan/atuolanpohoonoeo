@@ -7,7 +7,6 @@ import {
   ACTS,
   DEPTH_BIAS,
   FLAT_ITEMS,
-  ROOM_CORRIDOR,
   ROOM_H,
   ROOM_W,
   STRIP_ROOMS,
@@ -76,41 +75,51 @@ export interface DepthItem extends ItemBox {
   zone: ItemZone;
 }
 
+/** 每件家具的前後，和它放在哪件上面 */
+export interface Stack {
+  /** 排在多前面（數字大的在前面；houseDepth.zOf 換成 z-index） */
+  depth: Record<string, number>;
+  /** 放在別件家具上面的 → 下面那件 */
+  on: Record<string, string>;
+}
+
 /**
- * 每件家具排在多前面（數字大的畫在上面；一樣大的照原本的順序）：
+ * 每件家具排在多前面（一樣大的照原本的順序）：
  * - 牆上的、不能動的：-1，在最下面
  * - 平貼地上的（地毯）：0
  * - 其他：看底部在哪一列，越下面越前面
  * - 放在別件家具上面的（桌上的杯子、櫃子上的電視）跟著那件家具，再前面一點
+ * - 窗簾：掛在窗台前面，窗台上的盆栽和貓在它後面
  */
-export function itemDepths(room: RoomId, items: ReadonlyArray<DepthItem>): Record<string, number> {
+export function stackItems(room: RoomId, items: ReadonlyArray<DepthItem>): Stack {
   const flat = FLAT_ITEMS[room];
   const bias = DEPTH_BIAS[room];
-  const out: Record<string, number> = {};
+  const depth: Record<string, number> = {};
+  const on: Record<string, string> = {};
   const solid = items.filter((it) => it.zone !== "wall" && it.zone !== "fixed" && !flat.includes(it.id));
   const bottom = (it: DepthItem) => it.y + it.h;
   // 由下往上算：下面那件先算好，上面的才能跟著它
   const sorted = [...solid].sort((a, b) => bottom(b) - bottom(a));
   for (const it of items) {
-    if (it.zone === "wall" || it.zone === "fixed") out[it.id] = -1;
-    else if (flat.includes(it.id)) out[it.id] = 0;
+    if (it.zone === "wall" || it.zone === "fixed") depth[it.id] = -1;
+    else if (flat.includes(it.id)) depth[it.id] = 0;
   }
+  const win = items.find((it) => it.id === "window");
+  if (win && "curtains" in depth) depth.curtains = bottom(win);
   for (const a of sorted) {
-    let depth = bottom(a) + (bias[a.id] ?? 0);
+    let d = bottom(a) + (bias[a.id] ?? 0);
     const cx = a.x + a.w / 2;
     for (const b of sorted) {
-      if (b === a || bottom(b) <= bottom(a) || out[b.id] === undefined) continue;
+      if (b === a || bottom(b) <= bottom(a) || depth[b.id] === undefined) continue;
       // 比 b 窄的 a，底部落在 b 的範圍裡（含剛好放在 b 上緣）：a 放在 b 上面或擺在它前面
-      if (a.w <= b.w && bottom(a) >= b.y - 2 && cx >= b.x && cx < b.x + b.w) depth = Math.max(depth, out[b.id] + 0.01);
+      if (a.w <= b.w && bottom(a) >= b.y - 2 && cx >= b.x && cx < b.x + b.w && depth[b.id] + 0.01 > d) {
+        d = depth[b.id] + 0.01;
+        on[a.id] = b.id;
+      }
     }
-    out[a.id] = depth;
+    depth[a.id] = d;
   }
-  return out;
-}
-
-/** 腳在 feetY 的他，哪些家具要畫在他前面 */
-export function itemsInFront(depths: Record<string, number>, feetY: number): string[] {
-  return Object.keys(depths).filter((id) => depths[id] > feetY);
+  return { depth, on };
 }
 
 // ===== 他站哪 =====
@@ -193,45 +202,8 @@ export function dwellMs(act: string, rand: () => number = Math.random, calm = fa
   return calm ? base * CALM_FACTOR : base;
 }
 
-// ===== 走哪條路 =====
-
-/** 一段路：走到 (x, y) */
+/** 一段路：走到 (x, y)。怎麼找路在 housePath.ts */
 export type Leg = Spot;
-
-const FRONT_ROW_Y = 225;
-const CROSS_Y = 200;
-
-/** 同一間裡從 p 走到 q：前排和後排之間走走道 */
-export function pathIn(room: RoomId, p: Pos, q: Pos): Leg[] {
-  const front = (y: number) => y >= FRONT_ROW_Y;
-  if (!front(p.y) && !front(q.y)) return [{ room, x: q.x, y: q.y }];
-  const cx = ROOM_CORRIDOR[room];
-  return [
-    { room, x: cx, y: p.y },
-    { room, x: cx, y: q.y },
-    { room, x: q.x, y: q.y },
-  ];
-}
-
-/** 從 from 走到 to 的整條路。四間排一排，走到房間邊上就到隔壁。 */
-export function planRoute(from: Spot, to: Spot): Leg[] {
-  const legs: Leg[] = [];
-  let pos: Spot = { ...from };
-  let idx = STRIP_ROOMS.indexOf(pos.room);
-  const end = STRIP_ROOMS.indexOf(to.room);
-  while (idx !== end) {
-    const dir = Math.sign(end - idx);
-    const room = STRIP_ROOMS[idx];
-    const exitX = dir > 0 ? ROOM_W : 0;
-    legs.push(...pathIn(room, pos, { x: exitX, y: CROSS_Y }));
-    idx += dir;
-    // 隔壁房間的邊上就是同一個點，接著走進去
-    pos = { room: STRIP_ROOMS[idx], x: dir > 0 ? 0 : ROOM_W, y: CROSS_Y };
-    legs.push({ ...pos });
-  }
-  legs.push(...pathIn(to.room, pos, to));
-  return legs;
-}
 
 /** 房間在橫條裡排第幾間 */
 export function stripIndex(room: RoomId): number {

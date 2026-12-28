@@ -9,16 +9,15 @@ import {
   clampPlacement,
   dwellMs,
   followAnchor,
-  itemDepths,
-  itemsInFront,
   type DepthItem,
   pickAct,
   pickDefaultResident,
-  planRoute,
   residentStatus,
   sceneAt,
   snapRoomIndex,
+  stackItems,
 } from "./houseLogic";
+import { zOf } from "./houseDepth";
 import { parsePixelHouseState } from "./houseState";
 import type { CharAway } from "@/types/chat";
 
@@ -69,7 +68,7 @@ describe("actSpot / followAnchor", () => {
     expect(actSpot(ACTS.tv, { tv: { x: 66, y: 111 } }, { tv: { x: 66, y: 111 } })).toEqual({ room: "living", x: 81, y: 158 });
   });
   it("家具搬了：站位跟著平移", () => {
-    expect(actSpot(ACTS.sofa, { sofa: { x: 28, y: 204 } }, { sofa: { x: 8, y: 214 } })).toEqual({ room: "living", x: 67, y: 242 });
+    expect(actSpot(ACTS.sofa, { sofa: { x: 28, y: 204 } }, { sofa: { x: 8, y: 214 } })).toEqual({ room: "living", x: 67, y: 236 });
   });
   it("站位不會跑出能走的範圍", () => {
     const s = actSpot(ACTS.sofa, { sofa: { x: 100, y: 300 } }, { sofa: { x: 8, y: 214 } });
@@ -95,29 +94,6 @@ describe("pickAct", () => {
     let i = 0;
     const k = pickAct("day", null, "kitchen", () => seq[i++ % seq.length]);
     expect(ACTS[k].room).toBe("kitchen");
-  });
-});
-
-describe("planRoute", () => {
-  it("同一間後排直接走過去", () => {
-    expect(planRoute({ room: "living", x: 10, y: 160 }, { room: "living", x: 80, y: 160 })).toEqual([{ room: "living", x: 80, y: 160 }]);
-  });
-  it("跨房間：走到邊上，從隔壁的邊上接著走，最後到目的地", () => {
-    const legs = planRoute({ room: "kitchen", x: 113, y: 160 }, { room: "bedroom", x: 66, y: 157 });
-    expect(legs[legs.length - 1]).toEqual({ room: "bedroom", x: 66, y: 157 });
-    expect(legs.some((l) => l.room === "living")).toBe(true);
-  });
-  it("浴室在臥室右邊：從臥室的右邊走過去，出現在浴室的左邊", () => {
-    const legs = planRoute({ room: "bedroom", x: 66, y: 157 }, { room: "bath", x: 85, y: 158 });
-    const enter = legs.findIndex((l) => l.room === "bath");
-    expect(legs[enter - 1]).toMatchObject({ room: "bedroom", x: 130 });
-    expect(legs[enter]).toMatchObject({ room: "bath", x: 0 });
-    expect(legs[legs.length - 1]).toEqual({ room: "bath", x: 85, y: 158 });
-  });
-  it("出浴室：往左一間一間走回去", () => {
-    const legs = planRoute({ room: "bath", x: 85, y: 158 }, { room: "kitchen", x: 27, y: 158 });
-    expect(legs.map((l) => l.room).filter((r, n, a) => r !== a[n - 1])).toEqual(["bath", "bedroom", "living", "kitchen"]);
-    expect(legs[legs.length - 1]).toEqual({ room: "kitchen", x: 27, y: 158 });
   });
 });
 
@@ -186,14 +162,16 @@ function roomDepths(room: RoomId, moved: Record<string, [number, number]> = {}) 
       h: it.h,
       zone: itemZone(room, it.id, it.y + it.h, layout.floor.y),
     }));
-  return itemDepths(room, items);
+  return stackItems(room, items).depth;
 }
 
-describe("itemDepths：誰在前面", () => {
+describe("stackItems：誰在前面", () => {
   it("牆上的在最下面，地毯在其他家具下面", () => {
     const d = roomDepths("bedroom");
     expect(d.window).toBe(-1);
-    expect(d.curtains).toBe(-1);
+    // 窗簾掛在窗台前面：窗台上的盆栽和貓在它後面
+    expect(d.curtains).toBeGreaterThan(d["sill-plant"]);
+    expect(d.curtains).toBeLessThan(d.bookshelf);
     expect(d.rug).toBe(0);
     expect(d.bed).toBeGreaterThan(d.rug);
     expect(roomDepths("kitchen").tiles).toBe(-1);
@@ -229,11 +207,12 @@ describe("itemDepths：誰在前面", () => {
   });
   it("他站在餐桌後面時桌子、椅子、桌上的東西在他前面；站到前面就都在後面", () => {
     const d = roomDepths("kitchen");
-    const behind = itemsInFront(d, ACTS.eat.y);
+    const inFront = (y: number) => Object.keys(d).filter((id) => zOf(d[id]) > zOf(y));
+    const behind = inFront(ACTS.eat.y);
     expect(behind).toEqual(expect.arrayContaining(["table", "chair-left", "chair-right", "fruit-plate", "mug-pink", "mug-blue"]));
     expect(behind).not.toContain("counter");
     expect(behind).not.toContain("window");
-    expect(itemsInFront(d, 253)).toEqual([]);
+    expect(inFront(253)).toEqual([]);
   });
 });
 

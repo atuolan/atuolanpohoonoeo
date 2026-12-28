@@ -1,24 +1,25 @@
 <script setup lang="ts">
 /**
- * 一間房：牆、護牆板、地板、每件家具。
- * 用原本的像素大小（1 格 = 1px）排好，再整間一起放大，所有圖層的格子才會對齊。
+ * 一間房：牆、護牆板、地板、影子、每件家具。
+ *
+ * 每件家具都是自己一層（z-index 照腳底排，houseDepth.ts），跟他、寵物、碗排在同一條順序裡，
+ * 所以這個元件不能有自己的疊放範圍（stacking context）：外層不放 transform、z-index，放大是每張圖各自放大，
+ * 格子一樣對得齊（跟整間一起放大算出來的位置完全一樣）。
  */
-import { MAIL_ITEMS, NIGHT_ITEMS, SLEEP_ITEMS, type FurnitureAction, type ItemZone, type RoomId } from "./houseData";
+import { computed, onMounted, ref, watch } from "vue";
+import { MAIL_ITEMS, NIGHT_ITEMS, SLEEP_ITEMS, type FurnitureAction, type RoomId, type Scene } from "./houseData";
+import { LAYER, zOf } from "./houseDepth";
+import type { PlacedItem } from "./houseSpots";
+import { drawFloorShade, drawWallShade } from "./roomShade";
 
 export interface RoomLayer {
   name: string;
   box: { x: number; y: number; w: number; h: number };
 }
 
-export interface RoomItem {
-  id: string;
+export interface RoomItem extends PlacedItem {
   name: string;
   room: RoomId;
-  px: number;
-  py: number;
-  w: number;
-  h: number;
-  zone: ItemZone;
   action?: FurnitureAction;
   /** 圖不在這間的 items/ 裡（商店買的擺件）：直接給網址 */
   src?: string;
@@ -34,71 +35,78 @@ const props = defineProps<{
   dragging: string | null;
   flashKey: string | null;
   /** 晚上：窗戶換成夜空 */
-  night?: boolean;
+  scene: Scene;
   /** 有未讀訊息：信箱露出一封信 */
   hasMail?: boolean;
   /** 他睡在這間的床上：床換成被子鼓起來的那張 */
   sleeping?: boolean;
   /** 這間的家具換了哪個款式：家具 id → 款式 id */
   skins?: Record<string, string>;
-  /**
-   * 一間房分兩次畫：back 畫牆、地板和在他後面的家具，front 只畫在他前面的家具（疊在他上面）。
-   * 兩次都放全部的家具，不是這一層的藏起來，換層時不會閃。
-   */
-  pass?: "back" | "front";
-  /** 在他前面的家具 */
-  frontIds?: string[];
 }>();
+const night = computed(() => props.scene === "night");
 
-function hidden(id: string): boolean {
-  if (!props.pass) return false;
-  const front = !!props.frontIds?.includes(id);
-  return props.pass === "front" ? !front : front;
-}
+/** 放大之後擺在 (x, y)（房間格子） */
+const place = (x: number, y: number) => `translate(${x * props.scale}px, ${y * props.scale}px) scale(${props.scale})`;
 
 /** 現在這件家具是哪個狀態：睡覺、有信、晚上（沒有就是平常） */
 function stateSuffix(id: string): string {
   if (props.sleeping && SLEEP_ITEMS[props.room].includes(id)) return "-sleep";
   if (props.hasMail && MAIL_ITEMS[props.room].includes(id)) return "-full";
-  if (props.night && NIGHT_ITEMS[props.room].includes(id)) return "-night";
+  if (night.value && NIGHT_ITEMS[props.room].includes(id)) return "-night";
   return "";
 }
 
 function itemSrc(it: RoomItem): string {
   const skin = props.skins?.[it.id];
   if (skin) return `${props.asset}skins/${props.room}/${it.id}/${skin}${stateSuffix(it.id)}.png`;
-  if (it.src) return it.src;
-  const id = it.id;
-  if (props.sleeping && SLEEP_ITEMS[props.room].includes(id)) return `${props.asset}${props.room}/items/${id}-sleep.png`;
-  if (props.hasMail && MAIL_ITEMS[props.room].includes(id)) return `${props.asset}${props.room}/items/${id}-full.png`;
-  const night = props.night && NIGHT_ITEMS[props.room].includes(id);
-  return `${props.asset}${props.room}/items/${id}${night ? "-night" : ""}.png`;
+  return it.src ?? `${props.asset}${props.room}/items/${it.id}${stateSuffix(it.id)}.png`;
 }
+
+// ===== 影子 =====
+
+const wallShade = ref<HTMLCanvasElement | null>(null);
+const floorShade = ref<HTMLCanvasElement | null>(null);
+const floorTop = computed(() => props.layers.find((l) => l.name === "floor")?.box.y ?? 158);
+/** 地板的影子從牆腳上面幾格開始 */
+const SHADE_UP = 8;
+/** 站在地上的（不算放在別件上面的） */
+const standing = computed(() => props.items.filter((i) => i.zone === "floor" && i.depth > 0 && !i.on));
+/** 影子只跟這些有關：這串字變了才重畫（睡覺、有信換圖不用） */
+const shadeKey = computed(() => `${props.scene}|${props.items.map((i) => `${i.id},${i.x},${i.y}`).join(";")}`);
+let drawn = 0;
+async function drawShade() {
+  const n = ++drawn;
+  const wall = wallShade.value;
+  const floor = floorShade.value;
+  if (!wall || !floor || !props.items.length) return;
+  const win = props.items.find((i) => i.id === "window");
+  drawFloorShade(floor, floorTop.value - SHADE_UP, standing.value, win ? { x: win.x, w: win.w } : null, props.scene, floorTop.value);
+  // 掛在牆上的、層板上的、靠牆站的家具都會在牆上落影子
+  const back = props.items.filter((i) => i.zone !== "fixed" && i.id !== "garland" && i.y + i.h <= floorTop.value + 1 && !(i.on && props.items.some((o) => o.id === i.on && o.depth > floorTop.value + 1)));
+  const list = back.map((it) => ({ it, src: itemSrc(it) }));
+  if (n === drawn) await drawWallShade(wall, list);
+}
+onMounted(() => watch(shadeKey, () => void drawShade(), { immediate: true, flush: "post" }));
+
+// ===== 家具 =====
 
 /** 手指好點的最小範圍（畫面上的 px） */
 const MIN_TAP = 44;
 
 /**
  * 可以點的小家具（手機、小箱子、啞鈴…）：圖不變，點得到的範圍往外加到 44px。
- * 用 padding 加大、負的 margin 拉回來，圖還是在原本的位置。
  */
 function itemStyle(it: RoomItem) {
-  const style: Record<string, string | undefined> = {
-    left: `${it.px}px`,
-    top: `${it.py}px`,
-    width: `${it.w}px`,
-    height: `${it.h}px`,
-    visibility: hidden(it.id) ? "hidden" : undefined,
-  };
+  const style: Record<string, string | number | undefined> = { width: `${it.w}px`, height: `${it.h}px`, transform: place(it.x, it.y), zIndex: props.dragging === `${props.room}:${it.id}` ? LAYER.held : zOf(it.depth) };
   if (it.action && !props.editMode && props.scale > 0) {
     const min = MIN_TAP / props.scale;
     const padX = Math.max(0, (min - it.w) / 2);
     const padY = Math.max(0, (min - it.h) / 2);
     if (padX || padY) {
-      // 全站的 box-sizing 是 border-box，這裡要往外加
+      // 全站的 box-sizing 是 border-box，這裡要往外加；位置往左上退回去，圖還是在原本的地方
       style.boxSizing = "content-box";
       style.padding = `${padY}px ${padX}px`;
-      style.margin = `${-padY}px ${-padX}px`;
+      style.transform = place(it.x - padX, it.y - padY);
     }
   }
   return style;
@@ -119,10 +127,11 @@ const MARK_SRC =
   );
 function markStyle(it: RoomItem) {
   return {
-    left: `${Math.min(Math.max(it.px + it.w - MARK + 1, 0), 130 - MARK)}px`,
-    top: `${Math.max(it.py - 2, 0)}px`,
     width: `${MARK}px`,
     height: `${MARK}px`,
+    transform: place(Math.min(Math.max(it.x + it.w - MARK + 1, 0), 130 - MARK), Math.max(it.y - 2, 0)),
+    // 跟那件家具同一層（寫在所有家具後面，所以在它上面）：前面有東西擋住時一起被擋住
+    zIndex: zOf(it.depth),
   };
 }
 
@@ -130,7 +139,7 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
 </script>
 
 <template>
-  <div class="ph-room-px" :style="{ transform: `scale(${scale})` }">
+  <div class="ph-room-px">
     <img
       v-for="layer in layers"
       :key="layer.name"
@@ -138,8 +147,10 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
       :src="`${asset}${room}/${layer.name}.png`"
       alt=""
       draggable="false"
-      :style="{ left: `${layer.box.x}px`, top: `${layer.box.y}px`, width: `${layer.box.w}px`, height: `${layer.box.h}px` }"
+      :style="{ transform: place(layer.box.x, layer.box.y), width: `${layer.box.w}px`, height: `${layer.box.h}px` }"
     />
+    <canvas ref="wallShade" class="ph-px ph-shade" width="130" :height="floorTop" :style="{ transform: place(0, 0), zIndex: LAYER.wallShade }" aria-hidden="true"></canvas>
+    <canvas ref="floorShade" class="ph-px" width="130" :height="282 - floorTop + SHADE_UP" :style="{ transform: place(0, floorTop - SHADE_UP), zIndex: LAYER.floorShade }" aria-hidden="true"></canvas>
     <img
       v-for="it in items"
       :key="it.id"
@@ -161,29 +172,33 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
     />
     <template v-if="!editMode">
       <template v-for="it in items" :key="`mark-${it.id}`">
-        <img v-if="it.action && !hidden(it.id)" class="ph-px ph-mark" :src="MARK_SRC" alt="" aria-hidden="true" draggable="false" :style="markStyle(it)" />
+        <img v-if="it.action" class="ph-px ph-mark" :src="MARK_SRC" alt="" aria-hidden="true" draggable="false" :style="markStyle(it)" />
       </template>
     </template>
   </div>
 </template>
 
 <style scoped>
+/* 不能有 transform、z-index、opacity：裡面的家具要跟外面的他和寵物排在同一條順序裡 */
 .ph-room-px {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 130px;
-  height: 282px;
-  transform-origin: 0 0;
+  position: static;
 }
 
 .ph-px {
   position: absolute;
+  left: 0;
+  top: 0;
   display: block;
+  max-width: none;
+  transform-origin: 0 0;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
   pointer-events: none;
   -webkit-user-drag: none;
+}
+
+.ph-shade {
+  opacity: 0.17;
 }
 
 .ph-item.is-clickable,
@@ -201,12 +216,9 @@ const emit = defineEmits<{ (e: "item-click", it: RoomItem): void }>();
 .ph-item.is-dragging {
   cursor: grabbing;
   filter: drop-shadow(1px 1.4px 0 rgba(43, 30, 27, 0.4));
-  z-index: 5;
 }
 
-/* 在所有家具上面（同一層裡） */
 .ph-mark {
-  z-index: 4;
   opacity: 0.92;
 }
 

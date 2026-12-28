@@ -4,7 +4,9 @@
  */
 import { onUnmounted, reactive, ref, type Ref } from "vue";
 import { ACTS, ROOM_W, STRIP_ROOMS, WALK_SPEED, type ActDef, type RoomId, type Scene } from "./houseData";
-import { actSpot, dwellMs, pickAct, planRoute, type Leg, type ResidentStatus, type Spot } from "./houseLogic";
+import { useDepth } from "./houseDepth";
+import { actSpot, dwellMs, pickAct, type Leg, type ResidentStatus, type Spot } from "./houseLogic";
+import { planRoute, type Block } from "./housePath";
 
 type Pos = { x: number; y: number };
 
@@ -17,6 +19,12 @@ export interface ResidentDeps {
   current: (room: RoomId) => Record<string, Pos>;
   /** 房間 → 家具預設的位置 */
   defaults: (room: RoomId) => Record<string, Pos>;
+  /** 這間不能踩的地方（家具佔的那幾塊） */
+  blocks: (room: RoomId) => Block[];
+  /** 這間的東西腳底在哪幾列：走路踩過時換前後 */
+  lines: (room: RoomId) => number[];
+  /** 這件家具排在第幾列（坐在上面的時候跟它一樣） */
+  depthOf: (room: RoomId, id: string) => number | undefined;
   /** ACTS 以外的動作（打掃某一處髒污）：站哪、什麼姿勢 */
   extraAct?: (key: string) => ActDef | undefined;
   /** 你交代他一直做的事（哄睡）：真實狀態沒有指定時照這個，沒有就回傳 null */
@@ -44,8 +52,8 @@ export function useHouseResident(deps: ResidentDeps) {
   const home = ref(false);
   /** 這趟會走到別間（同一間裡走動時是 false） */
   const crossing = ref(false);
-  /** 排前後用的腳的位置：走路時用起點和終點裡比較前面的那個，走到了才換，不會走到一半被家具蓋住 */
-  const depthY = ref(me.y);
+  /** 排前後用的腳的位置：走路時踩過別的東西的底線那一刻才換 */
+  const depth = useDepth(me.y);
 
   let nextTimer: ReturnType<typeof setTimeout> | null = null;
   let legTimer: ReturnType<typeof setTimeout> | null = null;
@@ -69,6 +77,17 @@ export function useHouseResident(deps: ResidentDeps) {
     return actSpot(a, deps.current(a.room), deps.defaults(a.room));
   }
 
+  /** 做這件事時坐在哪件家具上面：排在那件的前面 */
+  function seatDepth(key: string): number {
+    const a = ACTS[key];
+    return (a?.on && deps.depthOf(a.room, a.on)) || 0;
+  }
+  /** 直接出現在某個地方 */
+  function put(spot: Spot, key: string) {
+    Object.assign(me, spot);
+    depth.set(Math.max(me.y, seatDepth(key)));
+  }
+
   function schedule(ms: number) {
     if (nextTimer) clearTimeout(nextTimer);
     nextTimer = setTimeout(() => {
@@ -87,21 +106,24 @@ export function useHouseResident(deps: ResidentDeps) {
   function goTo(key: string) {
     clearTimers();
     const target = spotOf(key);
-    const legs = planRoute({ ...me }, target);
+    const legs = planRoute({ ...me }, target, deps.blocks);
+    // 從沙發上站起來、坐進沙發的那一小段都算在沙發前面
+    const from = seatDepth(act.value);
+    const to = seatDepth(key);
     act.value = key;
     crossing.value = target.room !== me.room;
     heading.value = target.room;
     walking.value = true;
-    runLegs(legs, () => {
+    runLegs(legs, from, to, () => {
       walking.value = false;
       moveMs.value = 0;
+      depth.set(Math.max(me.y, to));
       schedule(dwell(key));
     });
   }
 
-  function runLegs(legs: Leg[], done: () => void) {
+  function runLegs(legs: Leg[], from: number, to: number, done: () => void) {
     if (dead) return;
-    depthY.value = me.y;
     const [leg, ...rest] = legs;
     if (!leg) {
       done();
@@ -113,15 +135,15 @@ export function useHouseResident(deps: ResidentDeps) {
     const dist = Math.hypot(dx, dy);
     if (dist < 1) {
       Object.assign(me, { room: leg.room, x: leg.x, y: leg.y });
-      runLegs(rest, done);
+      runLegs(rest, from, to, done);
       return;
     }
     const ms = Math.round((dist / WALK_SPEED) * 1000);
     moveMs.value = ms;
     if (Math.abs(dx) > 2) facing.value = dx > 0 ? 1 : -1;
-    depthY.value = Math.max(me.y, leg.y);
+    depth.run(Math.max(me.y, from), Math.max(leg.y, rest.length ? 0 : to), ms, "linear", deps.lines(leg.room));
     Object.assign(me, { room: leg.room, x: leg.x, y: leg.y });
-    legTimer = setTimeout(() => runLegs(rest, done), ms);
+    legTimer = setTimeout(() => runLegs(rest, 0, to, done), ms);
   }
 
   /** 開始（或回到家）：真實狀態有指定就先做那件，不然隨機挑一件，直接站到那裡 */
@@ -131,18 +153,14 @@ export function useHouseResident(deps: ResidentDeps) {
     const first = wanted() ?? pickAct(deps.scene.value, null, null);
     if (fromDoor) {
       // 出門回來：從客廳大門走進來
-      const door = spotOf("door");
-      Object.assign(me, door);
-      depthY.value = me.y;
+      put(spotOf("door"), "door");
       moveMs.value = 0;
       act.value = "door";
       goTo(first);
       return;
     }
-    const spot = spotOf(first);
     moveMs.value = 0;
-    Object.assign(me, spot);
-    depthY.value = me.y;
+    put(spotOf(first), first);
     act.value = first;
     walking.value = false;
     schedule(dwell(first));
@@ -164,8 +182,7 @@ export function useHouseResident(deps: ResidentDeps) {
     clearTimers();
     if (walking.value) {
       // 走到一半：直接站到要去的地方
-      Object.assign(me, spotOf(act.value));
-      depthY.value = me.y;
+      put(spotOf(act.value), act.value);
       moveMs.value = 0;
       walking.value = false;
     }
@@ -216,7 +233,7 @@ export function useHouseResident(deps: ResidentDeps) {
     clearTimers();
   });
 
-  return { me, act, walking, facing, moveMs, heading, home, crossing, depthY, start, pause, resume, leave, onStatusChange, ask, moveOn };
+  return { me, act, walking, facing, moveMs, heading, home, crossing, depth: depth.depth, start, pause, resume, leave, onStatusChange, ask, moveOn };
 }
 
 /** 橫條上的 x（房間格子）：第幾間 × 一間的寬度 + 房間裡的 x */

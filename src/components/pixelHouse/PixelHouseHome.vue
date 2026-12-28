@@ -104,6 +104,8 @@ import {
   SCENE_TINT,
   SEAT_DROP,
   SEAT_LEGS,
+  SIT_BODY,
+  SIT_FEET,
   STRIP_ROOMS,
   type DecorDef,
   type SkinDef,
@@ -111,7 +113,10 @@ import {
   type ItemZone,
   type RoomId,
 } from "./houseData";
-import { clampGroupMove, clampPlacement, followAnchor, itemDepths, itemsInFront, pickDefaultResident, residentStatus, sceneAt, snapRoomIndex, stripIndex, type ResidentStatus } from "./houseLogic";
+import { clampGroupMove, clampPlacement, followAnchor, pickDefaultResident, residentStatus, sceneAt, snapRoomIndex, stackItems, stripIndex, type ResidentStatus } from "./houseLogic";
+import { LAYER, zOf } from "./houseDepth";
+import { blocksFor, coveredBy, type Block, type Walker } from "./housePath";
+import { HIDDEN, openSpot, type PlacedItem } from "./houseSpots";
 import { getLastHouseRoom, loadCustomParts, loadPixelHouseState, setLastHouseRoom, PIXEL_HOUSE_CHANGED_EVENT, savePixelHouseState, type PixelHouseState } from "./houseState";
 import { autoSleepSource, composeLook, SLEEP_POSE, loadDollManifest, loadWardrobeCatalog, type ComposedLook } from "./dollCompose";
 import { defaultOutfit, type CustomPart, type DollManifest, type DollPose, type Outfit, type WardrobeCatalog } from "./wardrobeLogic";
@@ -228,18 +233,20 @@ function currentOf(room: RoomId): Record<string, { x: number; y: number }> {
   return out;
 }
 
-interface RenderItem extends LayoutItem {
+/** 擺出來的一件家具：x、y 是現在的位置 */
+interface RenderItem extends LayoutItem, PlacedItem {
   room: RoomId;
-  px: number;
-  py: number;
-  zone: ItemZone;
-  /** 排在多前面（houseLogic.itemDepths） */
-  depth: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   action?: FurnitureAction;
 }
 
 /** 有沒有養貓或狗（在下面才建好；浴缸的說明要先知道） */
 const catAdopted = ref(false);
+/** 有沒有住籠子的（同上：籠子擋路） */
+const hasCage = ref(false);
 function actionOf(room: RoomId, id: string): FurnitureAction | undefined {
   if (room === "bath" && id === "bathtub" && catAdopted.value) return { kind: "tub", to: "泡澡、幫寵物洗澡" };
   return FURNITURE_ACTIONS[room][id];
@@ -250,22 +257,22 @@ function itemsOf(room: RoomId): RenderItem[] {
   if (!layout) return [];
   const cur = currentOf(room);
   const ft = floorTop(room);
-  const list = layoutItems(room)
+  const list: RenderItem[] = layoutItems(room)
     .filter((it) => !it.empty)
     .map((it) => ({
       ...it,
       room,
-      px: cur[it.id].x,
-      py: cur[it.id].y,
+      x: cur[it.id].x,
+      y: cur[it.id].y,
       zone: it.wall ? ("wall" as ItemZone) : itemZone(room, it.id, it.y + it.h, ft),
       depth: 0,
       action: actionOf(room, it.id),
     }));
-  const depths = itemDepths(
-    room,
-    list.map((it) => ({ id: it.id, x: it.px, y: it.py, w: it.w, h: it.h, zone: it.zone })),
-  );
-  for (const it of list) it.depth = depths[it.id] ?? 0;
+  const { depth, on } = stackItems(room, list);
+  for (const it of list) {
+    it.depth = depth[it.id] ?? 0;
+    it.on = on[it.id];
+  }
   // 後面的先畫；一樣前後的維持原本的順序（sort 是穩定的）
   return list.sort((a, b) => a.depth - b.depth);
 }
@@ -275,6 +282,27 @@ const roomItems = computed(() => {
   for (const r of ALL_ROOMS) out[r] = itemsOf(r);
   return out;
 });
+
+/** 站在地上、走路要繞開的（籠子也算） */
+const standing = computed(() => {
+  const out = {} as Record<RoomId, (PlacedItem | { id: string; x: number; y: number; w: number; h: number })[]>;
+  for (const r of ALL_ROOMS) out[r] = roomItems.value[r].filter((i) => i.zone === "floor" && i.depth > 0 && !i.on);
+  if (hasCage.value) out.living = [...out.living, { id: "cage", x: CAGE_SPOTS[0].x, y: CAGE_SPOTS[0].y, w: CAGE_W, h: CAGE_H }];
+  return out;
+});
+const blockMaps = computed(() => {
+  const of = (who: Walker) => Object.fromEntries(ALL_ROOMS.map((r) => [r, blocksFor(who, standing.value[r])])) as Record<RoomId, Block[]>;
+  return { pet: of("pet"), person: of("person") };
+});
+/** 這間的東西腳底在哪幾列：有人走路踩過時換前後（me = 自己，不算） */
+function depthLines(room: RoomId, me?: object): number[] {
+  const lines = roomItems.value[room].filter((i) => i.depth > 150).map((i) => i.depth);
+  if (room === "living" && hasCage.value) lines.push(CAGE_SPOTS[0].y + CAGE_H);
+  if (room === "kitchen") lines.push(...[BOWL_SPOT, DOG_BOWL_SPOT, FERRET_BOWL_SPOT].map((b) => b.y + BOWL_ART.empty.length + 0.5));
+  if (life.me !== me && life.me.room === room) lines.push(life.me.y);
+  for (const k of kitties) if (k.me !== me && k.cat.value && k.me.room === room && !k.on.value) lines.push(k.me.y);
+  return lines;
+}
 
 function layersOf(room: RoomId): { name: string; box: Box }[] {
   const layout = layouts[room];
@@ -455,6 +483,9 @@ const life = useHouseResident({
   calm: computed(() => state.calm),
   current: currentOf,
   defaults: defaultsOf,
+  blocks: (room) => blockMaps.value.person[room],
+  lines: (room): number[] => depthLines(room, life.me),
+  depthOf: (room, id) => roomItems.value[room].find((i) => i.id === id)?.depth,
   // 打掃：髒污那邊決定要不要去、去哪一處（chores 在下面才建好，所以包一層）
   extraAct: choreAct,
   pickExtra: (current, room) => chores?.pickExtra(current, room) ?? null,
@@ -587,21 +618,42 @@ const bathView = computed(() => {
   const ball = care.bath.value;
   const tub = ball ? roomItems.value.bath.find((i) => i.id === "bathtub") : undefined;
   if (!ball || !tub) return null;
-  const x = stripX({ room: "bath", x: tub.px }) + FOAM_DX;
-  const y = tub.py + FOAM_DY;
+  const x = stripX({ room: "bath", x: tub.x }) + FOAM_DX;
+  const y = tub.y + FOAM_DY;
   const left = u(x) + stripOffset.value - scrollX.value;
   // 放水：從水龍頭流到水面。水龍頭被搬走了（不在浴缸正上方）就不畫
   const tap = roomItems.value.bath.find((i) => i.id === "tub-tap");
-  const mouth = tap ? { x: tap.px + 6 - tub.px - FOAM_DX, y: tap.py + tap.h - 1 - y } : null;
+  const mouth = tap ? { x: tap.x + 6 - tub.x - FOAM_DX, y: tap.y + tap.h - 1 - y } : null;
   const pouring = !soaking.value && !!mouth && mouth.x >= 0 && mouth.x <= FOAM_W - 2 && mouth.y < 0;
   return {
     ...bathImages(ball),
     water: pouring && mouth ? { left: `${u(mouth.x)}px`, top: `${u(mouth.y)}px`, width: `${u(2)}px`, height: `${u(FOAM_H - 2 - mouth.y)}px` } : null,
     plain: ball.price === 0,
     offscreen: left + u(FOAM_W) < 0 || left > stageW.value,
-    style: { left: `${u(x)}px`, top: `${u(y)}px`, width: `${u(FOAM_W)}px`, height: `${u(FOAM_H)}px` },
+    style: { left: `${u(x)}px`, top: `${u(y)}px`, width: `${u(FOAM_W)}px`, height: `${u(FOAM_H)}px`, zIndex: zOf(tub.depth) + 2 },
   };
 });
+
+/**
+ * 地上的小東西（碗、貓砂盆、便便、灰塵）排在哪一層：照底部排；flat = 平貼在地上的。
+ * 剛好被家具蓋住就放到那件家具前面，不然會點不到。
+ */
+function propZ(room: RoomId, box: Box, flat = false): number {
+  const base = box.y + box.h;
+  const items = roomItems.value[room];
+  if (coveredBy({ x: box.x + box.w / 2, y: base }, box.w, box.h, items) > HIDDEN) {
+    const over = items.filter((i) => i.depth > base && i.x < box.x + box.w && i.x + i.w > box.x && i.y < base);
+    return zOf(Math.max(...over.map((i) => i.depth))) + 1;
+  }
+  return flat ? LAYER.mark : zOf(base + 0.5);
+}
+/** 地上的小東西的位置、大小、哪一層（圖一格＝房間一格） */
+function propStyle(at: { room: RoomId; x: number; y: number }, rows: string[], flat = false) {
+  const box = { x: at.x, y: at.y, w: rows[0].length, h: rows.length };
+  return { left: `${u(stripX(at))}px`, top: `${u(at.y)}px`, width: `${u(box.w)}px`, height: `${u(box.h)}px`, zIndex: propZ(at.room, box, flat) };
+}
+/** 平貼在地上的髒污 */
+const FLAT_DIRT: DirtKind[] = ["crumbs", "puddle", "dust"];
 
 /** 髒污畫在哪（水槽的碗、洗衣籃的衣服跟著家具走） */
 const dirtSpots = computed(() =>
@@ -610,6 +662,7 @@ const dirtSpots = computed(() =>
     if (!def || !layouts[def.room]) return [];
     const art = DIRT_ART[def.kind];
     const pos = followAnchor([def.x, def.y], def.anchor, currentOf(def.room), defaultsOf(def.room));
+    const host = def.anchor ? roomItems.value[def.room].find((i) => i.id === def.anchor) : undefined;
     return [
       {
         id,
@@ -617,10 +670,8 @@ const dirtSpots = computed(() =>
         label: `${ROOM_NAMES[def.room]}有點髒，點了打掃`,
         src: dirtImages[def.kind],
         style: {
-          left: `${u(stripX({ room: def.room, x: pos.x }))}px`,
-          top: `${u(pos.y)}px`,
-          width: `${u(art.rows[0].length)}px`,
-          height: `${u(art.rows.length)}px`,
+          ...propStyle({ room: def.room, ...pos }, art.rows, FLAT_DIRT.includes(def.kind)),
+          ...(host ? { zIndex: zOf(host.depth) + 1 } : {}),
         },
       },
     ];
@@ -639,6 +690,8 @@ const catDeps = {
   calm: computed(() => state.calm),
   current: currentOf,
   defaults: defaultsOf,
+  items: (room: RoomId) => roomItems.value[room],
+  blocks: (room: RoomId) => blockMaps.value.pet[room],
   residentHome: computed(() => isHome.value),
   residentAsleep: computed(() => isHome.value && lying.value),
   residentSpot: () => ({ room: life.me.room, x: life.me.x, y: life.me.y }),
@@ -657,9 +710,10 @@ const catDeps = {
 const walkerIds = computed(() => pets.home.value.cats.filter(roams).map((c) => c.id));
 /** 三格，每格一隻貓或狗（還沒養的格子什麼都不做） */
 const kitties: HouseCat[] = Array.from({ length: MAX_WALKERS }, (_, i) =>
-  useHouseCat(computed(() => walkerIds.value[i] ?? null), pets, catDeps, i),
+  useHouseCat(computed(() => walkerIds.value[i] ?? null), pets, { ...catDeps, lines: (room: RoomId) => depthLines(room, kitties?.[i]?.me) }, i),
 );
 watch(() => walkerIds.value.length > 0, (v) => (catAdopted.value = v), { immediate: true });
+watch(() => pets.home.value.cats.some((c) => !roams(c)), (v) => (hasCage.value = v), { immediate: true });
 const kittyOf = (id: string) => kitties.find((k) => k.catId.value === id);
 const hasSpecies = (sp: PetSpecies) => pets.home.value.cats.some((c) => c.species === sp);
 const hasCat = computed(() => hasSpecies("cat"));
@@ -746,11 +800,9 @@ function toHouse(clientX: number, clientY: number) {
   return { x: (clientX - (r?.left ?? 0) - stripOffset.value + scrollX.value) / s.value, y: (clientY - (r?.top ?? 0)) / s.value };
 }
 /** 你面前：那間空著的地板（家具搬過去擋住了就換一個地方） */
-function frontSpot(room: RoomId = STRIP_ROOMS[viewIdx.value], dx = 0): { room: RoomId; x: number; y: number } {
-  const blocked = ([x, y]: [number, number]) =>
-    roomItems.value[room].some((i) => i.depth > 0 && x > i.px - 8 && x < i.px + i.w + 8 && y > i.py + 6 && y < i.py + i.h + 2);
-  const [x, y] = [FRONT_SPOTS[room], ...WANDER_SPOTS[room]].find((p) => !blocked(p)) ?? FRONT_SPOTS[room];
-  return { room, x: Math.min(Math.max(x + dx, 16), ROOM_W - 16), y };
+function frontSpot(room: RoomId = STRIP_ROOMS[viewIdx.value]): { room: RoomId; x: number; y: number } {
+  const [x, y] = FRONT_SPOTS[room];
+  return openSpot(room, { x, y }, 24, 20, roomItems.value[room], blockMaps.value.pet[room]);
 }
 
 function onPetPress(k: HouseCat) {
@@ -810,7 +862,7 @@ const dropZones = computed<DropZone[]>(() => {
   return [
     { id: "eat", label: "吃飯", ...at(bowl, BOWL_ART.empty) },
     c.species === "dog" ? { id: "toilet", label: "上廁所", ...at(PAD_SPOT, PAD_ART.ready.rows) } : { id: "toilet", label: "上廁所", ...at(LITTER_SPOT, LITTER_ART.clean.rows) },
-    ...(tub ? [{ id: "wash" as const, label: "洗澡", x: stripX({ room: "bath", x: tub.px }), y: tub.py, w: tub.w, h: tub.h }] : []),
+    ...(tub ? [{ id: "wash" as const, label: "洗澡", x: stripX({ room: "bath", x: tub.x }), y: tub.y, w: tub.w, h: tub.h }] : []),
   ];
 });
 /** 現在在哪一個上面 */
@@ -887,9 +939,6 @@ function petOnScreen(k: HouseCat): boolean {
   };
   return on(k.me) || (!!k.leaving.value && on(k.leaving.value));
 }
-/** 在他前面（比較靠近畫面）就蓋住他和家具；在他後面就被蓋住 */
-const petInFront = (k: HouseCat) => !isHome.value || k.me.y >= meDepth.value || k.me.room !== life.me.room;
-
 /** 點了房間裡的某個地方：附近的寵物轉頭看一下 */
 function petsLook(clientX: number, clientY: number) {
   if (!walkerIds.value.length) return;
@@ -930,42 +979,16 @@ const catNow = ref(Date.now());
 
 const iconImages = Object.fromEntries(Object.entries(ICON_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<keyof typeof ICON_ART, string>;
 
-/** 飼料碗：有養貓才放；有貓糧時碗裡是滿的 */
+/** 飼料碗：有養貓才放；有貓糧時碗裡是滿的。貓狗站在碗後面低頭吃，碗排在牠們前面，剛好蓋住下巴 */
 const bowlImages = { empty: pixelSvg(BOWL_ART.empty, BOWL_PALETTE), full: pixelSvg(BOWL_ART.full, BOWL_PALETTE) };
-const bowlStyle = computed(() => ({
-  left: `${u(stripX(BOWL_SPOT))}px`,
-  top: `${u(BOWL_SPOT.y)}px`,
-  width: `${u(BOWL_ART.empty[0].length)}px`,
-  height: `${u(BOWL_ART.empty.length)}px`,
-}));
-/** 貓、狗站在自己的碗後面低頭吃：碗再疊一個在牠前面，位置照牠的腳底算（雪貂的頭沒埋進去，不用） */
-function petBowl(k: HouseCat) {
-  const sp = k.cat.value?.species;
-  if ((sp !== "cat" && sp !== "dog") || k.act.value !== "eat" || k.walking.value || k.me.room !== BOWL_SPOT.room) return null;
-  const spot = sp === "dog" ? DOG_BOWL_SPOT : BOWL_SPOT;
-  const stock = pets.home.value.stock;
-  const imgs = sp === "dog" ? dogBowlImages : bowlImages;
-  const full = (sp === "dog" ? stock.dogFood : stock.kibble) > 0;
-  return { src: full ? imgs.full : imgs.empty, x: spot.x - k.me.x, y: spot.y - k.me.y, w: BOWL_ART.empty[0].length, h: BOWL_ART.empty.length };
-}
-
+const bowlStyle = computed(() => propStyle(BOWL_SPOT, BOWL_ART.empty));
 /** 狗碗：在貓碗右邊，藍色 */
 const dogBowlImages = { empty: pixelSvg(BOWL_ART.empty, DOG_BOWL_PALETTE), full: pixelSvg(BOWL_ART.full, DOG_BOWL_PALETTE) };
-const dogBowlStyle = computed(() => ({
-  left: `${u(stripX(DOG_BOWL_SPOT))}px`,
-  top: `${u(DOG_BOWL_SPOT.y)}px`,
-  width: `${u(BOWL_ART.empty[0].length)}px`,
-  height: `${u(BOWL_ART.empty.length)}px`,
-}));
+const dogBowlStyle = computed(() => propStyle(DOG_BOWL_SPOT, BOWL_ART.empty));
 
 /** 尿布墊（浴室，浴墊下面）：沒有了只剩一個框；有狗等著被帶過去時亮起來 */
 const padImages = { ready: pixelSvg(PAD_ART.ready.rows, PAD_ART.ready.palette), empty: pixelSvg(PAD_ART.empty.rows, PAD_ART.empty.palette) };
-const padStyle = computed(() => ({
-  left: `${u(stripX(PAD_SPOT))}px`,
-  top: `${u(PAD_SPOT.y)}px`,
-  width: `${u(PAD_ART.ready.rows[0].length)}px`,
-  height: `${u(PAD_ART.ready.rows.length)}px`,
-}));
+const padStyle = computed(() => propStyle(PAD_SPOT, PAD_ART.ready.rows, true));
 const padWanted = computed(() => kitties.some((k) => k.isDog.value && k.picked.value));
 
 /** 籠子（客廳角落，疊起來）：籠子的圖只畫一次，裡面的動物照花色畫 */
@@ -1025,7 +1048,7 @@ const gliderStyle = computed(() => {
   const w = spriteSize.value.w;
   const h = spriteSize.value.h;
   // 坐著的時候他整個往下移
-  const drop = seatShift.value ? u(seatShift.value.drop) : 0;
+  const drop = u(seatShift.value?.drop ?? sit.value?.cut ?? 0);
   const side = life.facing.value > 0 ? -1 : 1;
   const at = g?.where === "pocket" ? { x: side * w * 0.12, y: -h * 0.36 + drop + u(4) } : { x: side * w * 0.36, y: -h * 0.57 + drop + u(8) };
   const foot = g?.rider.at ?? { x: 0, y: 0 };
@@ -1093,6 +1116,7 @@ const cages = computed(() => {
           width: `${u(CAGE_W)}px`,
           height: `${u(CAGE_H)}px`,
         },
+        z: zOf(CAGE_SPOTS[0].y + CAGE_H),
         label,
       };
     });
@@ -1166,12 +1190,7 @@ const stashSpot = computed(() => {
   if (!st || !spot) return null;
   return {
     label: `${spot.where}好像藏了什麼，點了找出來`,
-    style: {
-      left: `${u(stripX(spot))}px`,
-      top: `${u(spot.y)}px`,
-      width: `${u(STASH_ART.rows[0].length)}px`,
-      height: `${u(STASH_ART.rows.length)}px`,
-    },
+    style: propStyle(spot, STASH_ART.rows),
   };
 });
 
@@ -1180,12 +1199,7 @@ const ferretBowlImages = {
   empty: pixelSvg(BOWL_ART.empty, { ...BOWL_PALETTE, r: "#7FB04A" }),
   full: pixelSvg(BOWL_ART.full, { ...BOWL_PALETTE, r: "#7FB04A" }),
 };
-const ferretBowlStyle = computed(() => ({
-  left: `${u(stripX(FERRET_BOWL_SPOT))}px`,
-  top: `${u(FERRET_BOWL_SPOT.y)}px`,
-  width: `${u(BOWL_ART.empty[0].length)}px`,
-  height: `${u(BOWL_ART.empty.length)}px`,
-}));
+const ferretBowlStyle = computed(() => propStyle(FERRET_BOWL_SPOT, BOWL_ART.empty));
 function cageOnScreen(x: number): boolean {
   const left = u(x) + stripOffset.value - scrollX.value;
   return left > -u(CAGE_W) && left < stageW.value;
@@ -1194,12 +1208,7 @@ function cageOnScreen(x: number): boolean {
 /** 貓砂盆（浴室）：乾淨、髒、沒貓砂 */
 const litterImages = Object.fromEntries(Object.entries(LITTER_ART).map(([k, a]) => [k, pixelSvg(a.rows, a.palette)])) as Record<keyof typeof LITTER_ART, string>;
 const litterState = computed(() => (pets.home.value.stock.litter <= 0 ? "empty" : pets.home.value.box >= BOX_FULL_NEAT ? "dirty" : "clean"));
-const litterStyle = computed(() => ({
-  left: `${u(stripX(LITTER_SPOT))}px`,
-  top: `${u(LITTER_SPOT.y)}px`,
-  width: `${u(LITTER_ART.clean.rows[0].length)}px`,
-  height: `${u(LITTER_ART.clean.rows.length)}px`,
-}));
+const litterStyle = computed(() => propStyle(LITTER_SPOT, LITTER_ART.clean.rows));
 /** 有貓在等著被帶去貓砂盆：貓砂盆亮起來 */
 const litterWanted = computed(() => kitties.some((k) => !k.isDog.value && k.picked.value));
 
@@ -1215,12 +1224,7 @@ const messSpots = computed(() =>
         id,
         room: spot.room,
         src: messImages[kind],
-        style: {
-          left: `${u(stripX({ room: spot.room, x: spot.x }))}px`,
-          top: `${u(spot.y)}px`,
-          width: `${u(art.rows[0].length)}px`,
-          height: `${u(art.rows.length)}px`,
-        },
+        style: propStyle(spot, art.rows, kind === "pee"),
       },
     ];
   }),
@@ -1363,7 +1367,7 @@ const giftSpots = computed(() =>
     const anchor = roomItems.value[def.room]?.find((i) => i.id === def.anchor);
     if (!anchor) return [];
     const art = GIFT_ART[g.kind];
-    const left = u(stripX({ room: def.room, x: anchor.px + def.dx }));
+    const left = u(stripX({ room: def.room, x: anchor.x + def.dx }));
     const onScreen = left + stripOffset.value - scrollX.value;
     return [
       {
@@ -1374,9 +1378,10 @@ const giftSpots = computed(() =>
         offscreen: onScreen < -40 || onScreen > stageW.value + 40,
         style: {
           left: `${left}px`,
-          top: `${u(anchor.py + def.dy)}px`,
+          top: `${u(anchor.y + def.dy)}px`,
           width: `${u(art.rows[0].length)}px`,
           height: `${u(art.rows.length)}px`,
+          zIndex: zOf(anchor.depth) + 1,
         },
       },
     ];
@@ -1440,6 +1445,19 @@ const seatedOn = computed(() => {
   return seat && roomItems.value[life.me.room].some((i) => i.id === seat) ? seat : null;
 });
 /** 坐下時往下移幾格、下面藏起來幾格（腳在椅子後面） */
+/** 面向你坐在哪件家具上面（沙發、床尾）；沒有紙娃娃（暫用的走路圖）就站著 */
+const sittingOn = computed(() => {
+  const at = life.walking.value || lying.value || !dollPose.value ? undefined : meAct.value?.on;
+  return at && roomItems.value[life.me.room].some((i) => i.id === at) ? at : null;
+});
+/** 面向你坐著：上半身留幾格、腳留幾格，中間那一截藏起來（上半身往下移 cut 格接上） */
+const sit = computed(() => {
+  if (!sittingOn.value) return null;
+  const h = charUnits.value;
+  const body = Math.round(h * SIT_BODY);
+  const feet = Math.round(h * SIT_FEET);
+  return { body, feet, cut: h - body - feet };
+});
 const seatShift = computed(() => {
   if (!seatedOn.value) return null;
   const h = charUnits.value;
@@ -1479,9 +1497,9 @@ const spriteStyle = computed(() => {
     width: `${w}px`,
     height: `${h}px`,
     left: `${-w / 2}px`,
-    top: `${-h + (dollPose.value ? 0 : u(1)) + (seat ? u(seat.drop) : 0)}px`,
-    // 坐著：腳那一段藏起來（在椅子後面）
-    clipPath: seat ? `inset(0 0 ${u(seat.legs)}px 0)` : undefined,
+    top: `${-h + (dollPose.value ? 0 : u(1)) + (seat ? u(seat.drop) : 0) + (sit.value ? u(sit.value.cut) : 0)}px`,
+    // 坐著：腳那一段藏起來（在椅子後面；坐沙發的腳另外畫）
+    clipPath: seat ? `inset(0 0 ${u(seat.legs)}px 0)` : sit.value ? `inset(0 0 ${h - u(sit.value.body)}px 0)` : undefined,
     // 躺下：先用站姿轉 90 度代替（之後換成睡覺的圖）；紙娃娃沒有走路的圖時，走路一上一下跳
     // 有畫睡覺的圖（已經是躺著的）就不轉
     transform: lying.value
@@ -1499,41 +1517,40 @@ const spriteStyle = computed(() => {
   };
 });
 
+/** 坐沙發時的腳：同一張圖只留最下面那一截 */
+const feetStyle = computed(() => {
+  if (!sit.value) return undefined;
+  const { w, h } = spriteSize.value;
+  return { width: `${w}px`, height: `${h}px`, left: `${-w / 2}px`, top: `${-h}px`, clipPath: `inset(${h - u(sit.value.feet)}px 0 0 0)` };
+});
+
 const meVisible = computed(() => {
   if (!isHome.value) return false;
   const x = u(mePos.value.x) + stripOffset.value - scrollX.value;
   return x > -20 && x < stageW.value + 20;
 });
 
-/** 排前後用的腳的位置：靠牆那排家具（書桌、書櫃、門）永遠在他後面；躺在床上時沒有東西蓋住他 */
-const meDepth = computed(() => {
-  if (lying.value) return Infinity;
+/** 他排在哪一層：靠牆那排家具（書桌、書櫃、門）永遠在他後面；泡澡時在浴缸後面、坐椅子時在椅子和書桌中間 */
+const meZ = computed(() => {
   const room = life.me.room;
-  let d = Math.max(life.depthY.value, floorTop(room) + 2);
-  const behind = life.walking.value ? undefined : meAct.value?.behind;
-  const it = behind ? roomItems.value[room].find((i) => i.id === behind) : undefined;
-  if (it) d = Math.min(d, it.depth - 0.5);
-  return d;
-});
-
-/** 每間房哪些家具畫在他前面 */
-const frontIds = computed(() => {
-  const out = {} as Record<RoomId, string[]>;
-  for (const room of ALL_ROOMS) {
-    // 每間都算（走到房間邊上會跨到隔壁）
-    out[room] = isHome.value ? itemsInFront(Object.fromEntries(roomItems.value[room].map((i) => [i.id, i.depth])), meDepth.value) : [];
-  }
-  // 坐著：椅子在他前面（椅子算放在書桌上，照前後排會跟書桌一起在他後面）
-  const seat = seatedOn.value;
-  if (seat && !out[life.me.room].includes(seat)) out[life.me.room] = [...out[life.me.room], seat];
-  return out;
+  const zItem = (id: string | null | undefined) => {
+    const it = id ? roomItems.value[room].find((i) => i.id === id) : undefined;
+    return it ? zOf(it.depth) : 0;
+  };
+  if (lying.value) return zItem("bed");
+  const behind = life.walking.value ? 0 : zItem(meAct.value?.behind);
+  if (behind) return behind - 2;
+  const seat = zItem(seatedOn.value);
+  if (seat) return seat - 1;
+  return Math.max(zOf(Math.max(life.depth.value, floorTop(room) + 2)), sittingOn.value ? zItem(sittingOn.value) : 0);
 });
 
 const steam = computed(() => {
   const a = meAct.value;
   if (!a?.steam || life.walking.value) return null;
   const p = followAnchor(a.steam, a.anchor, currentOf(a.room), defaultsOf(a.room));
-  return { x: stripX({ room: a.room, x: p.x }), y: p.y };
+  const from = roomItems.value[a.room].find((i) => i.id === a.anchor);
+  return { x: stripX({ room: a.room, x: p.x }), y: p.y, z: zOf(from?.depth ?? 0) + 1 };
 });
 
 const bubbleText = computed(() => {
@@ -1886,7 +1903,7 @@ function onPointerDown(e: PointerEvent) {
       const def = layoutItems(room).find((i) => i.id === it.id);
       const ids = moveGroupOf(room, it.id);
       const group = ids.length > 1 ? roomItems.value[room].filter((i) => ids.includes(i.id)).map((i) => ({ ...i })) : [];
-      ptr.item = { room, it: { ...it }, ft: floorTop(room), defY: def?.y ?? it.py, group };
+      ptr.item = { room, it: { ...it }, ft: floorTop(room), defY: def?.y ?? it.y, group };
       dragging.value = `${room}:${it.id}`;
     }
   } else {
@@ -1930,17 +1947,17 @@ function onPointerMove(e: PointerEvent) {
     if (group.length > 1) {
       // 窗戶和窗簾整組一起動
       const d = clampGroupMove(
-        group.map((g) => ({ x: g.px, y: g.py, w: g.w, h: g.h })),
+        group.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
         dx / s.value,
         dy / s.value,
         ft,
       );
       const next = { ...(state.placements[room] ?? {}) };
-      for (const g of group) next[g.id] = [g.px + d.dx, g.py + d.dy];
+      for (const g of group) next[g.id] = [g.x + d.dx, g.y + d.dy];
       state.placements[room] = next;
       return;
     }
-    const pos = clampPlacement(it.zone, { x: it.px + dx / s.value, y: it.py + dy / s.value, w: it.w, h: it.h }, ft, defY);
+    const pos = clampPlacement(it.zone, { x: it.x + dx / s.value, y: it.y + dy / s.value, w: it.w, h: it.h }, ft, defY);
     state.placements[room] = { ...(state.placements[room] ?? {}), [it.id]: [pos.x, pos.y] };
     return;
   }
@@ -2167,8 +2184,8 @@ onUnmounted(() => {
 
 function itemStyle(it: RenderItem) {
   return {
-    left: `${u(it.px)}px`,
-    top: `${u(it.py)}px`,
+    left: `${u(it.x)}px`,
+    top: `${u(it.y)}px`,
     width: `${u(it.w)}px`,
     height: `${u(it.h)}px`,
   };
@@ -2202,7 +2219,7 @@ const labelLayout = computed(() => {
   for (const room of rooms) {
     for (const it of clickableInView(room)) {
       const key = `${room}:${it.id}`;
-      const itemL = roomScreenLeft(room) + u(it.px);
+      const itemL = roomScreenLeft(room) + u(it.x);
       const itemW = u(it.w);
       const shown = Math.min(itemL + itemW, stageW.value) - Math.max(itemL, 0);
       // 露出不到 12px（很小的家具：整件都要露出來）就不顯示；減 0.5 是小數誤差
@@ -2212,7 +2229,7 @@ const labelLayout = computed(() => {
       }
       const size = labelSizes[key] ?? { w: 0, h: 22 };
       const x = Math.max(LABEL_MARGIN, Math.min(itemL, stageW.value - LABEL_MARGIN - size.w));
-      entries.push({ key, x, y: Math.max(0, u(it.py) - 20), w: size.w, h: size.h });
+      entries.push({ key, x, y: Math.max(0, u(it.y) - 20), w: size.w, h: size.h });
     }
   }
   // 由上往下放；疊到上面已經放好的就往下挪到它下面
@@ -2271,12 +2288,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :edit-mode="editMode"
           :dragging="dragging"
           :flash-key="flashKey"
-          :night="scene === 'night'"
+          :scene="scene"
           :has-mail="hasMail"
           :skins="roomSkins[room]"
           :sleeping="sleepUpright && isHome && room === 'bedroom'"
-          pass="back"
-          :front-ids="frontIds[room]"
           @item-click="onItemClick"
         />
         <!-- 「？」：所有可以點的地方 -->
@@ -2307,7 +2322,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :key="`dirt-${d.id}`"
           class="ph-dirt"
           :class="{ 'is-spot': spotlight === 'dirt' }"
-          :style="d.style"
+          :style="[d.style, spotlight === 'dirt' ? { zIndex: LAYER.over } : {}]"
           :aria-label="d.label"
           @click.stop="chores.clean(d.id, 'user')"
         >
@@ -2317,8 +2332,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
       </template>
 
       <!-- 他 -->
-      <div v-if="isHome" class="ph-me" :class="{ 'is-offscreen': !meVisible }" :style="meStyle">
-        <div v-if="!lying && !seatedOn && !soaking" class="ph-me-shadow" :style="{ width: `${u(24)}px`, height: `${u(3.4)}px` }"></div>
+      <div v-if="isHome" class="ph-me" :class="{ 'is-offscreen': !meVisible }" :style="[meStyle, { zIndex: meZ }]">
+        <div v-if="!lying && !seatedOn && !sittingOn && !soaking" class="ph-me-shadow" :style="{ width: `${u(24)}px`, height: `${u(3.4)}px` }"></div>
         <div
           v-if="dollPose"
           class="ph-me-sprite ph-doll"
@@ -2336,6 +2351,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           draggable="false"
           :style="spriteStyle"
         />
+        <div v-if="sit && dollFrames.length" class="ph-me-sprite ph-doll" :style="feetStyle"><img :src="dollFrames[dollFrame]" alt="" draggable="false" /></div>
         <!-- 蜜袋鼯跑到他身上：晚上在肩上、白天從口袋探出頭 -->
         <PixelActor v-if="gliderOnHim && !editMode && !(gliderOnHim.where === 'pocket' && dollPoseKey === 'back')" :clock="petClock" :actor="gliderOnHim.rider" :palette="gliderOnHim.palette" :visible="meVisible" class="ph-me-rider" :style="gliderStyle" />
         <button
@@ -2345,6 +2361,9 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :aria-expanded="play.menuOpen.value"
           @click.stop="onMeTap"
         ></button>
+      </div>
+      <!-- 他頭上的東西（按鈕、愛心、泡泡、Z）：跟著他走，但不會被前面的家具擋住 -->
+      <div v-if="isHome" class="ph-me ph-me-top" :class="{ 'is-offscreen': !meVisible }" :style="meStyle">
         <!-- 點他：頭上冒出兩個小按鈕 -->
         <div
           v-if="play.menuOpen.value && !editMode"
@@ -2387,36 +2406,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
         v-if="isHome && steam"
         class="ph-steam"
         :class="{ 'is-offscreen': !meVisible }"
-        :style="{ left: `${u(steam.x)}px`, top: `${u(steam.y)}px` }"
+        :style="{ left: `${u(steam.x)}px`, top: `${u(steam.y)}px`, zIndex: steam.z }"
         aria-hidden="true"
       >
         <i></i><i></i><i></i>
-      </div>
-
-      <!-- 在他前面的家具：疊在他上面 -->
-      <div
-        v-for="(room, idx) in STRIP_ROOMS"
-        :key="`front-${room}`"
-        class="ph-room ph-front"
-        :style="{ left: `${idx * roomPx}px`, width: `${roomPx}px` }"
-      >
-        <HouseRoom
-          :room="room"
-          :asset="ASSET"
-          :scale="s"
-          :layers="[]"
-          :items="roomItems[room]"
-          :edit-mode="editMode"
-          :dragging="dragging"
-          :flash-key="flashKey"
-          :night="scene === 'night'"
-          :has-mail="hasMail"
-          :skins="roomSkins[room]"
-          :sleeping="sleepUpright && isHome && room === 'bedroom'"
-          pass="front"
-          :front-ids="frontIds[room]"
-          @item-click="onItemClick"
-        />
       </div>
 
       <!-- 浴缸裡的水、泡泡：在他和浴缸前面；他還在走過來時水龍頭開著 -->
@@ -2482,8 +2475,9 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :top="c.top"
           :menu="petMenu?.id === c.cat.id ? cageMenu(c.species) : null"
           :screen="petMenu?.id === c.cat.id ? { x: u(c.x + CAGE_W / 2) + stripOffset - scrollX, w: stageW } : null"
-          :style="{ ...c.style, zIndex: petMenu?.id === c.cat.id ? 6 : 2 }"
-          @pointerdown="menuWas = petMenu?.id ?? ''"
+          :style="c.style"
+          :z="c.z"
+          @press="menuWas = petMenu?.id ?? ''"
           @tap="onCageTap(c)"
           @menu="onCageMenu(c, $event)"
         />
@@ -2504,7 +2498,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :key="m.id"
           class="ph-dirt"
           :class="{ 'is-spot': spotlight === 'mess' }"
-          :style="m.style"
+          :style="[m.style, spotlight === 'mess' ? { zIndex: LAYER.over } : {}]"
           aria-label="地上的便便，點了清掉"
           @click.stop="pets.cleanMess(m.id)"
         >
@@ -2534,9 +2528,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
             :clock="petClock"
             :s="s"
             :visible="petOnScreen(k)"
-            :front="petInFront(k)"
+            :z="zOf(k.depth.value)"
             :editing="editMode"
-            :bowl="petBowl(k)"
             :icons="iconImages"
             :menu="petMenu?.id === k.catId.value && petMenu!.mode !== 'cage' ? petMenu!.mode : null"
             :screen="petMenu?.id === k.catId.value ? { x: u(stripX(k.me)) + stripOffset - scrollX, w: stageW } : null"
@@ -2763,6 +2756,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
   will-change: transform;
 }
 
+/* 不能有 z-index、transform：裡面每件家具要跟他、寵物排在同一條順序裡（houseDepth.ts） */
 .ph-room {
   position: absolute;
   top: 0;
@@ -2771,18 +2765,13 @@ function labelStyle(room: RoomId, it: RenderItem) {
   overflow: clip;
 }
 
-/* 在他前面的家具：疊在他上面；空的地方不擋手指 */
-.ph-front {
-  z-index: 3;
-  pointer-events: none;
-}
-
 .ph-spot {
   position: absolute;
   box-sizing: border-box;
   border: 2px dashed rgba(255, 243, 196, 0.95);
   background: rgba(255, 243, 196, 0.12);
   pointer-events: none;
+  z-index: 1850;
 }
 
 .ph-spot-label {
@@ -2796,7 +2785,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
   white-space: nowrap;
   pointer-events: none;
   /* 在小人上面：按「？」就是要看清楚 */
-  z-index: 4;
+  z-index: 1900;
   box-shadow: 0 2px 6px rgba(43, 30, 27, 0.25);
 }
 
@@ -2808,7 +2797,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
   will-change: transform;
   width: 0;
   height: 0;
-  z-index: 3;
+}
+
+.ph-me-top {
+  z-index: 1600;
 }
 
 .ph-me-shadow {
@@ -2924,7 +2916,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   border: 0;
   background: transparent;
   cursor: pointer;
-  z-index: 3;
   animation: ph-bob 1.2s steps(2, jump-none) infinite;
 }
 
@@ -2942,7 +2933,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
 /* 抱著寵物的時候：可以放的地方 */
 .ph-drop {
   position: absolute;
-  z-index: 5;
+  z-index: 1650;
   border: 2px dashed rgba(255, 241, 184, 0.95);
   border-radius: 10px;
   background: rgba(232, 163, 61, 0.14);
@@ -2978,7 +2969,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   border: 0;
   background: transparent;
   cursor: pointer;
-  z-index: 2;
 }
 
 .ph-bowl::after {
@@ -3010,14 +3000,13 @@ function labelStyle(room: RoomId, it: RenderItem) {
   -webkit-user-drag: none;
 }
 
-/* 髒污：在家具上面、他的後面 */
+/* 髒污 */
 .ph-dirt {
   position: absolute;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
-  z-index: 2;
 }
 
 .ph-dirt::after {
@@ -3028,11 +3017,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   width: 44px;
   height: 44px;
   transform: translate(-50%, -50%);
-}
-
-/* 從待辦點過來：標出來（在他和寵物上面，才不會被擋住） */
-.ph-dirt.is-spot {
-  z-index: 8;
 }
 
 /* 一圈白框慢慢擴散＋上面一個往下指的箭頭（只動 transform、opacity） */
@@ -3161,8 +3145,6 @@ function labelStyle(room: RoomId, it: RenderItem) {
   width: 0;
   height: 0;
   pointer-events: none;
-  /* 在他和他頭上的泡泡後面（蒸氣是從他面前的鍋子、浴缸冒出來的） */
-  z-index: 2;
 }
 
 .ph-steam i {
@@ -3177,11 +3159,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-steam i:nth-child(2) { left: -3px; animation-delay: 0.66s; }
 .ph-steam i:nth-child(3) { left: 9px; animation-delay: 1.32s; }
 
-/* 浴缸裡的水和泡泡：跟他前面的家具同一層，排在後面所以在浴缸前面 */
+/* 浴缸裡的水和泡泡：排在浴缸前面 */
 .ph-bath {
   position: absolute;
   pointer-events: none;
-  z-index: 3;
 }
 
 .ph-bath-water {

@@ -11,6 +11,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { SPECIES_COLORS } from "./houseCat";
+import { LAYER } from "./houseDepth";
 import { inkTable } from "./petAnim";
 import type { Actor, PetClock } from "./petAnim/clock";
 import { code, put, type Grid } from "./petAnim/raster";
@@ -28,11 +29,9 @@ const props = defineProps<{
   /** 一個房間格子幾 px */
   s: number;
   visible: boolean;
-  /** 在他前面（蓋住他）還是後面 */
-  front: boolean;
+  /** 排在哪一層（houseDepth.ts）：跟家具、他、碗同一條順序 */
+  z: number;
   editing: boolean;
-  /** 正在低頭吃：疊在牠前面的那個碗 */
-  bowl: { src: string; x: number; y: number; w: number; h: number } | null;
   icons: { urge: string; sick: string };
   /** 小選單開著嗎；trick = 正在看把戲那一排 */
   menu: "main" | "trick" | null;
@@ -150,8 +149,8 @@ watch(
 const root = computed(() => ({
   transform: `translate3d(${u(stripX(props.k.me))}px, ${u(props.k.me.y)}px, 0)`,
   transition: props.k.mode.value === "held" || !props.k.moveMs.value ? "none" : `transform ${props.k.moveMs.value}ms ${props.k.moveEase.value}`,
-  zIndex: props.k.mode.value === "held" || props.menu ? 7 : props.front ? 4 : 2,
 }));
+const layer = computed(() => (props.k.mode.value === "held" ? LAYER.held : props.z));
 /** 被抱著、往下掉：只有身體離地，影子留在地上 */
 const body = computed(() => ({
   transform: `translate3d(0, ${-u(props.k.lift.value)}px, 0)`,
@@ -370,21 +369,17 @@ const label = computed(() => {
 </script>
 
 <template>
-  <div class="hp" :class="{ 'is-held': k.mode.value === 'held' }" :style="root">
+  <div class="hp" :class="{ 'is-held': k.mode.value === 'held' }" :style="[root, { zIndex: layer }]">
     <span v-show="shadow" class="hp-shadow" :style="{ width: `${u(art.w * 0.56)}px`, height: `${u(3)}px` }"></span>
     <div class="hp-body" :style="body">
       <canvas ref="canvas" class="hp-canvas" :style="canvasStyle" aria-hidden="true"></canvas>
-      <!-- 在吃飯：碗再疊一個在牠前面，蓋住下巴，看起來是把頭埋進碗裡（跟地上那個碗同一個位置） -->
-      <img
-        v-if="bowl"
-        class="hp-px"
-        :src="bowl.src"
-        :style="{ left: `${u(bowl.x)}px`, top: `${u(bowl.y)}px`, width: `${u(bowl.w)}px`, height: `${u(bowl.h)}px` }"
-        alt=""
-        draggable="false"
-      />
       <button class="hp-hit" :style="box" :aria-label="label" @pointerdown="down" @click.stop="click" @contextmenu.prevent></button>
-      <!-- 頭上：想上廁所（驚嘆號）、生病（溫度計）。靜態的圖，不動 -->
+    </div>
+  </div>
+  <!-- 頭上的東西跟著牠走，但不會被前面的家具擋住 -->
+  <div class="hp hp-top" :style="[root, { zIndex: k.mode.value === 'held' ? LAYER.held : LAYER.over }]">
+    <div class="hp-body" :style="body">
+      <!-- 想上廁所（驚嘆號）、生病（溫度計）。靜態的圖，不動 -->
       <img
         v-if="k.urge.value || k.sick.value"
         class="hp-px"
@@ -411,6 +406,10 @@ const label = computed(() => {
   width: 0;
   height: 0;
   will-change: transform;
+}
+
+.hp-top {
+  will-change: auto;
 }
 
 .hp-body {

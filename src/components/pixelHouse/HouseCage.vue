@@ -3,7 +3,8 @@
  * 一個籠子：後面的圖、裡面的動物（petAnim/caged.ts，跟著共用的時鐘畫）、前面的鐵絲疊起來。
  * 點一下牠會過來看你，冒出小選單（照顧／摸摸／點心）。
  */
-import { computed } from "vue";
+import { computed, type CSSProperties } from "vue";
+import { LAYER } from "./houseDepth";
 import PetMenu, { type PetMenuItem } from "./PetMenu.vue";
 import PixelActor from "./PixelActor.vue";
 import type { CagedPet } from "./petAnim/caged";
@@ -25,19 +26,25 @@ const props = defineProps<{
   fx: { kind: string; key: number } | null;
   /** 籠子看得到的頂端 */
   top: number;
+  /** 排在哪一層（houseDepth.ts） */
+  z: number;
   menu: PetMenuItem[] | null;
   screen: { x: number; w: number } | null;
 }>();
-const emit = defineEmits<{ (e: "tap"): void; (e: "menu", id: string): void }>();
+defineOptions({ inheritAttrs: false });
+const emit = defineEmits<{ (e: "press"): void; (e: "tap"): void; (e: "menu", id: string): void }>();
 const aria = computed(() => `${props.name}的籠子，${props.label}，點了選要做什麼`);
 </script>
 
 <template>
-  <div class="hc">
-    <button class="hc-hit" :style="{ top: `${top + 14}px` }" :aria-label="aria" @click.stop="emit('tap')"></button>
+  <div class="hc" :style="[$attrs.style as CSSProperties, { zIndex: z }]">
+    <button class="hc-hit" :style="{ top: `${top + 14}px` }" :aria-label="aria" @pointerdown="emit('press')" @click.stop="emit('tap')"></button>
     <img :src="back" class="hc-layer" alt="" draggable="false" />
     <PixelActor v-if="actor" class="hc-layer" :clock="clock" :actor="actor" :palette="palette" :visible="visible" />
     <img :src="front" class="hc-layer" alt="" draggable="false" />
+  </div>
+  <!-- 籠子上面冒出來的東西：不會被前面的寵物擋住 -->
+  <div class="hc" :style="[$attrs.style as CSSProperties, { zIndex: LAYER.over }]">
     <img v-if="sick" class="hc-icon" :src="sick" :style="{ top: `${top}px` }" alt="" draggable="false" />
     <span v-if="voice" class="hc-voice" :style="{ top: `${top}px` }" aria-hidden="true">{{ voice }}</span>
     <div v-if="fx" :key="fx.key" class="hc-fx" :class="`is-${fx.kind}`" :style="{ top: `${top + 12}px` }" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -49,7 +56,6 @@ const aria = computed(() => `${props.name}的籠子，${props.label}，點了選
 /* 上面空著的那幾列不能擋到疊在上面的籠子：只有 hc-hit 和選單點得到 */
 .hc {
   position: absolute;
-  z-index: 2;
   pointer-events: none;
 }
 
