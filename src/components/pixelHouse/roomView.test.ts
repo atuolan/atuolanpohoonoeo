@@ -5,7 +5,8 @@ import { NIGHT_ITEMS, STRIP_ROOMS, type RoomId } from "./houseData";
 import { stackItems, type DepthItem } from "./houseLogic";
 import type { PlacedItem } from "./houseSpots";
 import { lampOn, lampsOf, lit } from "./roomLight";
-import { flyerCells, glassOf, panOf, VIEW_H, VIEW_W, viewOffsets, viewPos } from "./roomView";
+import { SEASONS } from "./houseLaundry";
+import { flyerCells, glassOf, panOf, VIEW_H, VIEW_W, viewFile, viewOffsets, viewPos } from "./roomView";
 
 const ROOT = resolve(__dirname, "../../../public/pixel-house");
 const size = (p: string) => {
@@ -20,7 +21,7 @@ function items(r: RoomId): PlacedItem[] {
 
 describe("窗外的風景", () => {
   it("白天、黃昏、晚上的圖都有，大小對；隔牆三張、拉上的浴簾也有", () => {
-    for (const s of ["day", "dusk", "night"]) expect(size(`${ROOT}/view/${s}.png`)).toEqual([VIEW_W, VIEW_H * 3]);
+    for (const s of ["day", "dusk", "night"]) for (const q of SEASONS) expect(size(`${ROOT}/view/${viewFile(s, q)}`)).toEqual([VIEW_W, VIEW_H * 3]);
     for (const n of [1, 2, 3]) expect(size(`${ROOT}/view/post-${n}.png`)).toEqual([26, 282]);
     expect(size(`${ROOT}/bath/items/curtain-closed.png`)).toEqual(size(`${ROOT}/bath/items/curtain.png`));
     for (const c of ["blue", "green", "yellow", "purple"]) expect(existsSync(`${ROOT}/skins/bath/curtain/${c}-closed.png`)).toBe(true);

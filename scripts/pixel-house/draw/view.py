@@ -4,7 +4,7 @@
 滑動房間時三層走的速度不一樣（roomView.ts）：越遠的越像跟著你走，窗戶才像一個洞，看得到外面。
 白天、黃昏、晚上是同一個地方，只有顏色和燈不一樣。
 
-輸出 public/pixel-house/view/<day|dusk|night>.png：160 × 144，由上到下是天空、遠山、近處（各 48 高）；
+輸出 public/pixel-house/view/<day|dusk|night>.png（夏天）和 <…>-<spring|autumn|winter>.png：160 × 144，由上到下是天空、遠山、近處（各 48 高）；
 post-1～3.png：廚房｜客廳｜臥室｜浴室中間的隔牆，26 × 282。
 """
 import math
@@ -47,6 +47,49 @@ PALS = {
     },
 }
 PALS = {k: {n: ([hx(c) for c in v] if isinstance(v, list) else hx(v)) for n, v in p.items()} for k, p in PALS.items()}
+# 松樹跟闊葉樹分開：換季時松樹還是綠的
+for _p in PALS.values():
+    _p.update(p1=_p["t1"], p2=_p["t2"], t4=_p["t1"], t5=_p["t2"], t6=_p["t3"], snowy=False)
+
+# 四季：只寫白天的顏色，黃昏和晚上照那時候的光調（夏天就是上面原本的）。t4～t6 是另一種樹的顏色
+SEASONS = {
+    "spring": {
+        "h1": "#b9dd9a", "h2": "#a2cf8b", "h3": "#8cc07a", "h1hi": "#d3ecb4", "mt3": "#b3d4bd",
+        "t1": "#f2a9bd", "t2": "#dd8aa6", "t3": "#fbd3dd", "t4": "#7fba6a", "t5": "#69a35c", "t6": "#a6d68c",
+    },
+    "autumn": {
+        "h1": "#d9c07a", "h2": "#c4a560", "h3": "#b08d50", "h1hi": "#ead79a", "mt3": "#c0b487",
+        "t1": "#dd8a3e", "t2": "#bd6a30", "t3": "#f0b45c", "t4": "#c9573d", "t5": "#a34432", "t6": "#e07f55", "p1": "#64895a", "p2": "#4f7048",
+    },
+    "winter": {
+        "h1": "#f6fafd", "h2": "#e2ecf4", "h3": "#edf4f9", "h1hi": "#ffffff", "mt1": "#c3d5e2", "mt2": "#aac1d2", "mt3": "#d2e0ea",
+        "t1": "#e6eff6", "t2": "#b7c9d8", "t3": "#ffffff", "t4": "#e6eff6", "t5": "#b7c9d8", "t6": "#ffffff", "p1": "#6c9080", "p2": "#55776a",
+        "path": "#dbe6ee",
+    },
+}
+
+
+def lit(c, scene, snow=False):
+    """白天的顏色 → 黃昏、晚上看起來的樣子"""
+    if scene == "day":
+        return c
+    if snow:
+        # 雪會反光：黃昏偏粉、晚上偏藍，都比草地亮
+        to, k, dim = ((246, 178, 160), 0.5, 0.98) if scene == "dusk" else ((84, 104, 172), 0.66, 0.5)
+    else:
+        to, k, dim = ((214, 138, 104), 0.36, 0.86) if scene == "dusk" else ((44, 56, 104), 0.62, 0.5)
+    return tuple(min(255, round(v * dim * (1 - k) + t * k)) for v, t in zip(c[:3], to)) + (255,)
+
+
+def pal(scene, season="summer"):
+    p = dict(PALS[scene])
+    for n, c in SEASONS.get(season, {}).items():
+        p[n] = lit(hx(c), scene, season == "winter" and n not in ("p1", "p2"))
+    p["snowy"] = season == "winter"
+    p["cap"] = lit(hx("#ffffff"), scene, True)
+    return p
+
+
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 
@@ -110,15 +153,15 @@ def far(p):
         h = round(h)
         cv.rect(x, H - 8 - h, 1, h + 8, p["mt1"] if left else p["mt2"])
         if h > 0 and top > 18:
-            s = max(0, 6 - round(dd * 0.75) + (x % 3 == 0) - (x % 4 == 1))
+            s = max(0, (12 if p["snowy"] else 6) - round(dd * 0.75) + (x % 3 == 0) - (x % 4 == 1))
             cv.rect(x, H - 8 - h, 1, min(s, h), p["snow"])
         hill = round(6 + 2.6 * math.sin(x / W * math.tau * 3 + 0.8) + 1.4 * math.sin(x / W * math.tau * 7))
         cv.rect(x, H - 8 - hill, 1, hill + 8, p["mt3"])
     return cv
 
 
-def tree(cv, p, x, base, size):
-    """圓圓的樹：左上亮、右下暗"""
+def tree(cv, p, x, base, size, kind=0):
+    """圓圓的樹：左上亮、右下暗。kind 1 是另一種樹（春秋兩季顏色不一樣）"""
     r = size
     wrap(cv, x, base - 2, 1, 3, p["trunk"])
     cy = base - 2 - r
@@ -127,6 +170,7 @@ def tree(cv, p, x, base, size):
             if i * i + j * j > r * r + 1:
                 continue
             c = "t3" if i + j < -r * 0.7 else "t2" if i + j > r * 0.75 else "t1"
+            c = {"t1": "t4", "t2": "t5", "t3": "t6"}[c] if kind else c
             wrap(cv, x + i, cy + j, 1, 1, p[c])
 
 
@@ -135,7 +179,7 @@ def pine(cv, p, x, base, h):
     for j in range(h):
         half = (j % 4) // 2 + j // 4
         for i in range(-half, half + 1):
-            wrap(cv, x + i, base - 2 - h + 1 + j, 1, 1, p["t1" if i <= 0 else "t2"])
+            wrap(cv, x + i, base - 2 - h + 1 + j, 1, 1, p["cap"] if p["snowy"] and (j % 4 == 0 or j == 0) else p["p1" if i <= 0 else "p2"])
 
 
 def house(cv, p, x, base, w, h, roof="roof", chimney=True):
@@ -146,8 +190,9 @@ def house(cv, p, x, base, w, h, roof="roof", chimney=True):
     wrap(cv, x + w - 2, base - h, 2, h, p["wall2"])
     for j in range(rh):
         half = j + 1
-        wrap(cv, x + w // 2 - half, base - h - rh + j, half * 2, 1, p[roof])
-        wrap(cv, x + w // 2 + half - 2, base - h - rh + j, 2, 1, p[roof + "2"])
+        snow = p["snowy"] and j < rh - 2
+        wrap(cv, x + w // 2 - half, base - h - rh + j, half * 2, 1, p["cap"] if snow else p[roof])
+        wrap(cv, x + w // 2 + half - 2, base - h - rh + j, 2, 1, p["h2"] if snow else p[roof + "2"])
     wrap(cv, x + 2, base - h + 2, 2, 2, p["win"])
     if w > 8:
         wrap(cv, x + w - 5, base - h + 2, 2, 2, p["win"])
@@ -162,8 +207,8 @@ def near(p):
     for x, h in enumerate(back):
         cv.rect(x, H - h, 1, h, p["h2"]).px(x, H - h, p["h1"])
     g = lambda x: H - back[x % W] + 1
-    for x, s in ((4, 3), (52, 3), (57, 2), (99, 3), (150, 2)):
-        tree(cv, p, x, g(x), s)
+    for i, (x, s) in enumerate(((4, 3), (52, 3), (57, 2), (99, 3), (150, 2))):
+        tree(cv, p, x, g(x), s, i % 2)
     for x, h in ((36, 9), (41, 7), (88, 8), (122, 9), (127, 7)):
         pine(cv, p, x, g(x), h)
     house(cv, p, 14, g(19) + 1, 11, 6)
@@ -183,13 +228,13 @@ def near(p):
     for x in (46, 118):
         wrap(cv, x, f(x) - 8, 1, 9, p["lamp"])
         wrap(cv, x - 1, f(x) - 10, 3, 2, p["bulb"])
-    for x, s in ((2, 2), (62, 3), (78, 2), (134, 3)):
-        tree(cv, p, x, f(x) + 1, s)
+    for i, (x, s) in enumerate(((2, 2), (62, 3), (78, 2), (134, 3))):
+        tree(cv, p, x, f(x) + 1, s, i % 2)
     return cv
 
 
-def draw(name):
-    p = PALS[name]
+def draw(name, season="summer"):
+    p = pal(name, season)
     out = Image.new("RGBA", (W, H * 3), CLEAR)
     for i, cv in enumerate((sky(p, name), far(p), near(p))):
         out.paste(cv.im, (0, H * i))
@@ -262,6 +307,8 @@ def save():
     os.makedirs(out, exist_ok=True)
     for name in PALS:
         draw(name).save(os.path.join(out, f"{name}.png"))
+        for season in SEASONS:
+            draw(name, season).save(os.path.join(out, f"{name}-{season}.png"), optimize=True)
     for i, kind in enumerate(POSTS):
         post(kind).save(os.path.join(out, f"post-{i + 1}.png"))
     return list(PALS)

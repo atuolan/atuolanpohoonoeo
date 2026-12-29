@@ -169,8 +169,8 @@ export type FurnitureAction =
   /** 小屋自己的功能 */
   | { kind: "panel"; panel: HousePanel; to: string };
 
-/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影、他的日記 */
-export type HousePanel = "cook" | "shopping" | "movie" | "diary";
+/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影、他的日記、洗衣和換季 */
+export type HousePanel = "cook" | "shopping" | "movie" | "diary" | "laundry";
 
 /** 家具 → 打開什麼。沒列的（或功能還沒做的）點了沒反應，只能在編輯時移動 */
 export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> = {
@@ -210,6 +210,7 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     bathtub: { kind: "tub", to: "泡澡" },
     "skincare-shelf": { kind: "app", app: "shop", to: "商店" },
     mirror: { kind: "wardrobe", to: "換外觀", slot: "hair" },
+    towels: { kind: "panel", panel: "laundry", to: "洗衣和換季" },
     "laundry-basket": { kind: "wardrobe", to: "換衣服", slot: "shirt" },
     window: { kind: "app", app: "weather", to: "天氣" },
   },
@@ -218,7 +219,6 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
 /** 家具對應、但還沒做的功能：放在「全部 App」裡，標「還沒開放」 */
 export const COMING_SOON: { label: string; where: string }[] = [
   { label: "記帳", where: "廚房的餐桌" },
-  { label: "洗衣和換季", where: "浴室的毛巾" },
 ];
 
 // ===== 他會做的事 =====
@@ -279,6 +279,7 @@ export const ACTS: Record<string, ActDef> = {
   eat: { room: "kitchen", x: 64, y: 232, anchor: "table", pose: "stand", label: "吃飯中" },
   // 吃你端上桌的菜（桌子左邊，藍杯子旁），不會自己挑到
   "eat-dish": { room: "kitchen", x: 32, y: 232, anchor: "table", pose: "stand", label: "吃你做的菜" },
+  "take-laundry": { room: "bath", x: 62, y: 166, pose: "back", label: "收衣服" },
   brush: { room: "bath", x: 85, y: 158, anchor: "sink", pose: "back", label: "刷牙中" },
   mirror: { room: "bath", x: 86, y: 162, anchor: "mirror", pose: "happy", label: "照鏡子" },
   shower: { room: "bath", x: 31, y: 150, anchor: "bathtub", pose: "back", label: "洗澡中", steam: [44, 70], behind: "bathtub" },

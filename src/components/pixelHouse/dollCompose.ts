@@ -256,6 +256,25 @@ export async function composePartPreview(
   return ctx.canvas.toDataURL("image/png");
 }
 
+/** 這個部位看起來是什麼顏色（曬衣繩上的衣服用）：佔最多格的那個，太黑的是外框不算；沒穿就是 null */
+export async function partMainColor(manifest: DollManifest, asset: string, outfit: Outfit, customs: CustomPart[], slot: string): Promise<string | null> {
+  const pose = manifest.poses.front;
+  if (!pose) return null;
+  const plan = buildLayerPlan(manifest, "front", 0, outfit, customs).filter((l) => l.layer === slot);
+  const count = new Map<string, number>();
+  for (const l of await Promise.all(plan.map((l) => layerPixels(l, asset, pose.w, pose.h, 0, [])))) {
+    if (!l) continue;
+    const d = l.data.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      const key = `#${[d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+      // 外框也佔很多格：很黑的打折，整件都是黑的還是會選到黑
+      count.set(key, (count.get(key) ?? 0) + (Math.max(d[i], d[i + 1], d[i + 2]) < 34 ? 0.35 : 1));
+    }
+  }
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
 /**
  * 讀用戶選的檔案：檢查尺寸，縮回 1 倍（整數倍匯出的），回傳 1 倍的 data URL。
  * 半透明的像素補成全不透明或全透明（跟拆你的圖一樣）。

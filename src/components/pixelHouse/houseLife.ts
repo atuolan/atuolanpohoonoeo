@@ -9,6 +9,7 @@ import { emptyPetHome, parsePetHome, type PetHome } from "./petHome";
 import { parseTuck, type TuckState } from "./houseCare";
 import { DIRT_FIRST, DIRT_INTERVAL_MS, parseDeeds, parseDirt, parseMail, type DeedKind, type DirtMap, type MailState } from "./houseChores";
 import { emptyKitchen, parseKitchen, type KitchenState } from "./houseKitchen";
+import { emptyLaundry, parseLaundry, type LaundryState } from "./houseLaundry";
 import { emptyMovie, parseMovie, type MovieState } from "./houseMovie";
 import { parsePendingGifts, type PendingGift } from "./houseLines";
 
@@ -43,6 +44,8 @@ export interface HouseLifeState {
   movie: MovieState;
   /** 每個角色的日記你看到哪一篇（那篇的時間） */
   diarySeen: Record<string, number>;
+  /** 曬衣繩、四季的衣服、口袋裡找到的紙條 */
+  laundry: LaundryState;
 }
 
 const STORAGE_KEY = "pixel_house_life";
@@ -72,6 +75,7 @@ export function defaultHouseLifeState(now: Date = new Date()): HouseLifeState {
     kitchen: emptyKitchen(),
     movie: emptyMovie(),
     diarySeen: {},
+    laundry: emptyLaundry(),
   };
 }
 
@@ -103,7 +107,14 @@ export function parseHouseLifeState(raw: unknown, now: Date = new Date()): House
     kitchen: parseKitchen(r.kitchen, now.getTime()),
     movie: parseMovie(r.movie, now.getTime()),
     diarySeen: parseTimes(r.diarySeen),
+    laundry: parseLaundry(r.laundry, now.getTime()),
   };
+}
+
+/** 名字 → 時間；壞掉的不收 */
+function parseTimes(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] > 0));
 }
 
 /** 手機時間被往回調了（現在比上次存的還早，容許一分鐘誤差）：這時候不發獎勵 */
@@ -115,12 +126,6 @@ export function clockWentBack(state: HouseLifeState, now: Date): boolean {
  * 換日了就清掉每日次數。時間被往回調時不清（不然往回調一天就能再領一次）。
  * 回傳新的狀態，不改原本的。
  */
-/** 名字 → 時間；壞掉的不收 */
-function parseTimes(raw: unknown): Record<string, number> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] > 0));
-}
-
 export function rollDay(state: HouseLifeState, now: Date): HouseLifeState {
   if (clockWentBack(state, now)) return state;
   const today = dayKey(now);

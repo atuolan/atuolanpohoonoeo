@@ -5,6 +5,7 @@
  * 用背景圖的位置來挪，不用畫布（畫布會自成一個圖層，害上面的家具也被拆開，見 roomShade.ts）。
  * 只有滑動時才變，停下來就不動。
  */
+import type { Season } from "./houseLaundry";
 import { ROOM_W, STRIP_ROOMS, type RoomId, type Scene } from "./houseData";
 import type { ItemBox } from "./houseLogic";
 
@@ -22,6 +23,9 @@ const VIEW_TOP: Record<RoomId, number> = { kitchen: 20, living: 3, bedroom: 3, b
 export function glassOf(room: RoomId, win: ItemBox): ItemBox {
   return room === "bath" ? { x: win.x + 3, y: win.y + 3, w: win.w - 6, h: win.h - 6 } : { x: win.x + 5, y: win.y + 3, w: win.w - 10, h: win.h - 9 };
 }
+
+/** 這個時間、這一季的風景圖：夏天就是原本那張 */
+export const viewFile = (scene: string, season: Season) => `${scene}${season === "summer" ? "" : `-${season}`}.png`;
 
 /** 畫面中間離這間房的中間幾格（滑動時從 -130 走到 130）；太遠了看不到就停在邊上 */
 export function panOf(room: RoomId, center: number): number {

@@ -22,6 +22,7 @@ import bath  # noqa: E402
 import bedroom  # noqa: E402
 import decor  # noqa: E402
 import food  # noqa: E402
+import laundry  # noqa: E402
 import kitchen  # noqa: E402
 import living  # noqa: E402
 import mess  # noqa: E402
@@ -73,6 +74,7 @@ def main():
             print(f"窗外: {len(view.save())} 種光線")
             print(f"髒亂: {len(mess.save())} 張")
             print(f"做菜: {len(food.save())} 張（收在一張大圖）")
+            laundry.save()
 
 
 if __name__ == "__main__":

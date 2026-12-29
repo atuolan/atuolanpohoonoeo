@@ -22,6 +22,9 @@ import HouseCage from "./HouseCage.vue";
 import HouseCook from "./HouseCook.vue";
 import HouseShopping from "./HouseShopping.vue";
 import HouseDiary from "./HouseDiary.vue";
+import HouseLaundry from "./HouseLaundry.vue";
+import LaundryLine from "./LaundryLine.vue";
+import { useHouseLaundry } from "./useHouseLaundry";
 import { DIARY_LINES, pickOf } from "./houseDiary";
 import { useHouseDiary } from "./useHouseDiary";
 import HouseMovie from "./HouseMovie.vue";
@@ -140,7 +143,7 @@ import { HIDDEN, hideSpots, openSpot, type PlacedItem } from "./houseSpots";
 import { lampOn, type LightState } from "./roomLight";
 import { panOf } from "./roomView";
 import { getLastHouseRoom, loadCustomParts, loadPixelHouseState, setLastHouseRoom, PIXEL_HOUSE_CHANGED_EVENT, savePixelHouseState, type PixelHouseState } from "./houseState";
-import { autoSleepSource, composeLook, SLEEP_POSE, loadDollManifest, loadWardrobeCatalog, type ComposedLook } from "./dollCompose";
+import { autoSleepSource, composeLook, partMainColor, SLEEP_POSE, loadDollManifest, loadWardrobeCatalog, type ComposedLook } from "./dollCompose";
 import { defaultOutfit, type CustomPart, type DollManifest, type DollPose, type Outfit, type WardrobeCatalog } from "./wardrobeLogic";
 import { stripX, useHouseResident } from "./useHouseResident";
 
@@ -564,7 +567,7 @@ const life = useHouseResident({
     return { ...act, x: at.x, y: at.y, anchor: undefined };
   },
   // 桌上有你做的菜：先去吃
-  pickExtra: (current, room) => food?.pickExtra(current) ?? chores?.pickExtra(current, room) ?? null,
+  pickExtra: (current, room) => food?.pickExtra(current) ?? laundry?.pickExtra(current) ?? chores?.pickExtra(current, room) ?? null,
   // 哄他睡了就一直睡（care 也在下面）
   hold: () => care?.hold() ?? movie?.hold() ?? null,
 });
@@ -671,6 +674,52 @@ const food = useHouseKitchen({
   react: play.react,
   notify: play.showNotice,
 });
+
+// ===== 洗衣服、四季的衣服 =====
+/** 他現在穿的是什麼顏色：曬衣繩上掛的就是這幾件（打開洗衣面板時才量） */
+const clothColors = ref<{ shirt: string; jacket: string | null; pants: string }>({ shirt: "#9ccbe8", jacket: null, pants: "#6f7a94" });
+async function measureClothes() {
+  const d = doll.value;
+  const want = residentOutfit.value;
+  if (!d) return;
+  const of = (slot: string) => partMainColor(d, `${ASSET}chars/${want.base}/`, want, customParts.value, slot).catch(() => null);
+  const [shirt, jacket, pants] = await Promise.all([of("shirt"), of("jacket"), of("pants")]);
+  clothColors.value = { shirt: shirt ?? "#9ccbe8", jacket, pants: pants ?? "#6f7a94" };
+}
+async function previewOutfit(o: Outfit): Promise<string> {
+  const d = o.base === currentBase.value ? doll.value : await loadDollManifest(`${ASSET}chars/`, o.base);
+  return d ? ((await composeLook(d, `${ASSET}chars/${o.base}/`, o, customParts.value)).front?.[0] ?? "") : "";
+}
+const laundry = useHouseLaundry({
+  charId: residentId,
+  pronoun,
+  act: life.act,
+  walking: life.walking,
+  free: computed(() => residentFree.value && status.value === "home"),
+  speak: play.speak,
+  react: play.react,
+  notify: play.showNotice,
+  outfit: residentOutfit,
+  skins: () => state.skins,
+  colors: clothColors,
+  wear: (outfit, skins) => {
+    // 只換買過的款式
+    if (skins) state.skins = Object.fromEntries(Object.entries(skins).filter(([slot, id]) => state.ownedSkins.includes(`${slot}:${id}`)));
+    saveOutfit(outfit);
+  },
+  basketDone: () => {
+    if ("t-laundry" in chores.dirt.value) void chores.clean("t-laundry", "user");
+  },
+});
+/** 浴室牆上的曬衣繩（排風扇和窗戶中間那塊空的牆） */
+const linePlace = computed(() => ({ ...boxStyle("bath", { x: 23, y: 34, w: 76, h: 24 }), zIndex: LAYER.wall }));
+const lineLabel = computed(() => (laundry.dry.value ? "收衣服" : `衣服還沒乾，大約 ${laundry.waiting.value}`));
+function showLine() {
+  panel.value = null;
+  scrollToRoom(stripIndex("bath"));
+  // 乾了：先滑過去看到衣服，再收
+  if (laundry.dry.value) setTimeout(() => laundry.collect(), 650);
+}
 
 // ===== 照顧他：點床哄睡／叫起床、點浴缸泡澡 =====
 const careNow = (): CareNow => ({
@@ -1882,6 +1931,7 @@ function openPanel(p: HousePanel) {
   now.value = new Date();
   panel.value = p;
   if (p === "diary") void diary.load();
+  if (p === "laundry") void measureClothes();
 }
 
 /** 他能在旁邊看你做菜：在家、醒著、沒在忙 */
@@ -2494,6 +2544,7 @@ function onVisibilityChange() {
   chores.open();
   food.refresh();
   movie.refresh();
+  laundry.refresh();
   startTimers();
   // 關著的那段時間：牠們自己吃、自己上廁所、可能生病
   pets.catchUp();
@@ -2614,6 +2665,7 @@ onMounted(async () => {
   chores.open();
   await ensureResident();
   await refreshResident();
+  laundry.refresh();
   if (residentId.value && status.value !== "away" && status.value !== "date") life.start();
   pets.catchUp();
   for (const k of kitties) k.start();
@@ -2757,6 +2809,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
           :scale="s"
           :win="win"
           :scene="scene"
+          :season="laundry.season.value"
           :pan="Math.round(panOf(room, viewCenter))"
           :lively="windowLively(room)"
           @flyer="onFlyer(room, $event)"
@@ -3063,6 +3116,20 @@ function labelStyle(room: RoomId, it: RenderItem) {
       </Transition>
       <span v-for="k in kernels" :key="`corn-${k.key}`" class="ph-kernel" :style="k.style" aria-hidden="true"><FoodIcon name="kernel" :k="s" /></span>
 
+      <!-- 曬衣繩 -->
+      <LaundryLine
+        v-if="laundry.line.value && !editMode"
+        :items="laundry.line.value.items"
+        :dry="laundry.dry.value"
+        :folding="laundry.folding.value"
+        :k="s"
+        :lively="windowLively('bath')"
+        :label="lineLabel"
+        :style="linePlace"
+        @tap="laundry.collect"
+        @taken="laundry.taken"
+      />
+
       <!-- 你端上桌的菜：等他來吃 -->
       <div v-if="servedSpot && !editMode" class="ph-served" :style="servedSpot.style" aria-hidden="true">
         <FoodIcon :name="servedSpot.name" :k="s" />
@@ -3244,6 +3311,30 @@ function labelStyle(room: RoomId, it: RenderItem) {
         @cancel="movie.cancel"
         @done="finishMovie"
         @drop="movie.dropTicket"
+      />
+      <HouseLaundry
+        :open="panel === 'laundry'"
+        :pronoun="pronoun"
+        :him="himFree"
+        :resident="!!residentId"
+        :face="himFace"
+        :look="{ ...clothColors, pet: beggar?.look ?? null }"
+        :jacket="clothColors.jacket"
+        :line="laundry.line.value"
+        :dry="laundry.dry.value"
+        :waiting="laundry.waiting.value"
+        :notes="laundry.laundry.value.notes"
+        :season="laundry.season.value"
+        :closet="laundry.closet.value"
+        :preview="previewOutfit"
+        :finish="laundry.finish"
+        @close="panel = null"
+        @playing="setCooking"
+        @show="showLine"
+        @save="laundry.saveSet"
+        @wear="laundry.wearSeason"
+        @auto="laundry.setAuto"
+        @wardrobe="panel = null; openWardrobe('shirt')"
       />
       <HouseDiary
         :open="panel === 'diary'"
