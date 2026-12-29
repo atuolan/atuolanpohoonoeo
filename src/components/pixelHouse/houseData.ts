@@ -169,8 +169,8 @@ export type FurnitureAction =
   /** 小屋自己的功能 */
   | { kind: "panel"; panel: HousePanel; to: string };
 
-/** 小屋自己的功能（各自一個面板）：做菜、購物清單 */
-export type HousePanel = "cook" | "shopping";
+/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影 */
+export type HousePanel = "cook" | "shopping" | "movie";
 
 /** 家具 → 打開什麼。沒列的（或功能還沒做的）點了沒反應，只能在編輯時移動 */
 export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> = {
@@ -180,6 +180,7 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     door: { kind: "app", app: "shop", to: "商店" },
     window: { kind: "app", app: "weather", to: "天氣" },
     lamp: { kind: "app", app: "pomodoro", to: "番茄鐘" },
+    sofa: { kind: "panel", panel: "movie", to: "一起看電影" },
     dumbbell: { kind: "app", app: "fitness", to: "健身" },
   },
   bedroom: {
@@ -214,7 +215,6 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
 
 /** 家具對應、但還沒做的功能：放在「全部 App」裡，標「還沒開放」 */
 export const COMING_SOON: { label: string; where: string }[] = [
-  { label: "一起看電影", where: "客廳的沙發" },
   { label: "日記", where: "臥室的相框" },
   { label: "記帳", where: "廚房的餐桌" },
   { label: "洗衣和換季", where: "浴室的毛巾" },
@@ -260,6 +260,8 @@ export const ACTS: Record<string, ActDef> = {
   tv: { room: "living", x: 81, y: 158, anchor: "tv", pose: "back", label: "看電視" },
   game: { room: "living", x: 79, y: 162, anchor: "tv", pose: "back", label: "打電動" },
   sofa: { room: "living", x: 47, y: 246, anchor: "sofa", pose: "phone", label: "窩沙發滑手機", on: "sofa" },
+  // 你約他一起看電影，不會自己挑到
+  movie: { room: "living", x: 47, y: 246, anchor: "sofa", pose: "stand", label: "看電影", on: "sofa" },
   workout: { room: "living", x: 101, y: 253, anchor: "dumbbell", pose: "happy", label: "運動中", hop: true },
   door: { room: "living", x: 114, y: 160, anchor: "door", pose: "back", label: "等外送" },
   // 坐在書桌前的電競椅上（椅子中間；椅子搬了跟著走）

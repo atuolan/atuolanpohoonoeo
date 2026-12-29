@@ -467,6 +467,26 @@ def grocery_bag():
     return c.outline()
 
 
+def popcorn():
+    """看電影的爆米花桶（擺在茶几上）"""
+    c = Cv(13, 15)
+    for i, x in enumerate((2, 4, 6, 8, 10)):
+        c.rect(x, 6, 1, 8, "r1" if i % 2 == 0 else "wh")
+    c.rect(2, 6, 9, 8, "wh")
+    for x in (2, 5, 8, 10):
+        c.rect(x, 6, 2 if x < 10 else 1, 8, "r1")
+    c.rect(3, 13, 7, 1, "r2")
+    for x, y, k in ((2, 4, 0), (4, 2, 1), (7, 2, 0), (9, 4, 1), (5, 4, 0), (7, 4, 1), (3, 5, 1), (6, 1, 1)):
+        c.rect(x, y, 2, 2, "#fff3cf" if k else "#f7d983").rect(x, y, 1, 1, "#fffdf4")
+    return c.outline()
+
+
+def kernel():
+    c = Cv(6, 6)
+    c.rect(1, 2, 4, 2, "#fff3cf").rect(2, 1, 2, 4, "#fff3cf").rect(2, 2, 1, 1, "#ffffff").rect(3, 3, 1, 1, "#e9b95b")
+    return c.outline()
+
+
 def backdrop(kind):
     w, h, top = 130, 120, 26
     c = Cv(w, h)
@@ -517,6 +537,8 @@ def sprites():
         out[f"dish-{n}"] = dish(f).im
         out[f"plate-{n}"] = table_plate(n).im
     out["bag"] = grocery_bag().im
+    out["popcorn"] = popcorn().im
+    out["kernel"] = kernel().im
     out["bg-wood"] = backdrop("wood").im
     out["bg-stove"] = backdrop("stove").im
     return out

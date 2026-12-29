@@ -1368,6 +1368,21 @@ export function useHouseCat(
     return null;
   }
 
+  /** 一起看電影：窩到沙發上（第二隻窩在地毯） */
+  function cuddle(spot: "nap-sofa" | "nap-rug") {
+    if (paused || away.value || !ready() || listless.value) return;
+    goTo(spot);
+  }
+
+  /** 被電影嚇到：跳起來 */
+  function spook() {
+    const an = anim.value;
+    if (!an || paused || !ready() || walking.value) return;
+    if (an.posture === "sleep") an.perform("dream", now());
+    else an.perform("hop", now());
+    poke();
+  }
+
   /** 你做菜時留了一口：跑去碗那邊吃 */
   function taste(dish: string) {
     const c = cat.value;
@@ -1538,6 +1553,8 @@ export function useHouseCat(
     pause,
     resume,
     care,
+    cuddle,
+    spook,
     taste,
     tap,
     react,

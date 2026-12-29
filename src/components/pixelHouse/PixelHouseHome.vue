@@ -10,6 +10,9 @@
 import { CHAT_UNREAD_CHANGED_EVENT, loadAllChats, loadChatsByCharacter, resolvePreferredDirectChat } from "@/storage/chatStorage";
 import { loadDateSession } from "@/services/dateOuting";
 import { useCharactersStore } from "@/stores";
+import { useUserStore } from "@/stores/user";
+import { createMediaLog } from "@/types/mediaLog";
+import { GENRE_BY_ID } from "./houseMovie";
 import { useHomeBadgesStore } from "@/stores/homeBadges";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
@@ -18,9 +21,11 @@ import HouseCatSheet from "./HouseCatSheet.vue";
 import HouseCage from "./HouseCage.vue";
 import HouseCook from "./HouseCook.vue";
 import HouseShopping from "./HouseShopping.vue";
+import HouseMovie from "./HouseMovie.vue";
 import FoodIcon from "./FoodIcon.vue";
 import { spriteSize as foodSize } from "./cook/draw";
 import { RECIPE_BY_ID, type DishId } from "./houseKitchen";
+import { MOVIE_ACT, useHouseMovie } from "./useHouseMovie";
 import { EAT_ACT, useHouseKitchen, type CookResult } from "./useHouseKitchen";
 import HousePet, { type PetMenuPick } from "./HousePet.vue";
 import HousePetToy from "./HousePetToy.vue";
@@ -410,7 +415,7 @@ const lights = computed(() => {
   const watching = isHome.value && !life.walking.value ? ({ tv: "tv", game: "tv", pc: "monitor" } as const)[life.act.value] : undefined;
   return STRIP_ROOMS.map((room) => ({
     room,
-    state: { scene: scene.value, on: lampOn(room, scene.value, him), screen: (room === life.me.room && watching) || null } as LightState,
+    state: { scene: scene.value, on: lampOn(room, scene.value, him) && !(room === "living" && movie.watching.value), screen: (room === life.me.room && watching) || null } as LightState,
   }));
 });
 
@@ -558,7 +563,7 @@ const life = useHouseResident({
   // 桌上有你做的菜：先去吃
   pickExtra: (current, room) => food?.pickExtra(current) ?? chores?.pickExtra(current, room) ?? null,
   // 哄他睡了就一直睡（care 也在下面）
-  hold: () => care?.hold() ?? null,
+  hold: () => care?.hold() ?? movie?.hold() ?? null,
 });
 
 async function ensureResident() {
@@ -899,7 +904,7 @@ const petBusy = computed(() => !!(petMenu.value || heldPet.value || toyPet.value
 /** 螢幕上的點 → 橫條上的房間格子 */
 function toHouse(clientX: number, clientY: number) {
   const r = root.value?.getBoundingClientRect();
-  return { x: (clientX - (r?.left ?? 0) - stripOffset.value + scrollX.value) / s.value, y: (clientY - (r?.top ?? 0)) / s.value };
+  return { x: (clientX - (r?.left ?? 0) - stripOffset.value + scrollX.value) / s.value, y: (clientY - (r?.top ?? 0) + lift.value) / s.value };
 }
 /** 你面前：那間空著的地板（家具搬過去擋住了就換一個地方） */
 function frontSpot(room: RoomId = STRIP_ROOMS[viewIdx.value]): { room: RoomId; x: number; y: number } {
@@ -1579,6 +1584,8 @@ function walkDog(id: string) {
 
 function onMeTap() {
   if (editMode.value || !residentId.value) return;
+  // 看電影時：他在偷看你、打瞌睡、嚇到，點他就是一起反應
+  if (movie.tapHim()) return;
   play.toggleMenu();
 }
 
@@ -1806,7 +1813,7 @@ const bubbleText = computed(() => {
   if (play.menuOpen.value || toyPet.value) return "";
   if (play.say.value) return play.say.value;
   if (unread.value > 0) return `💬 ${unread.value > 99 ? "99+" : unread.value}`;
-  if (life.walking.value) return "";
+  if (life.walking.value || movie.watching.value) return "";
   return meAct.value?.label ?? "";
 });
 
@@ -1864,8 +1871,7 @@ function onItemClick(it: { room: RoomId; id: string; name: string; on?: string; 
   }, 160);
 }
 
-// ===== 小屋自己的面板：做菜、購物清單 =====
-const panel = ref<HousePanel | null>(null);
+// ===== 小屋自己的面板：做菜、購物清單、一起看電影 =====
 function openPanel(p: HousePanel) {
   play.closeMenu();
   petMenu.value = null;
@@ -1896,8 +1902,6 @@ const beggar = computed(() => {
   const main = colors[0] ?? "#fdf9f0";
   return { id: c.id, name: c.name, look: { main, shade: colors[1] ?? main } };
 });
-/** 正在玩做菜：房間裡的他和寵物先停下來 */
-const cooking = ref(false);
 function shopFor(dish: DishId | null) {
   if (dish) food.addMissing(dish);
   openPanel("shopping");
@@ -2457,6 +2461,7 @@ function onVisibilityChange() {
   now.value = new Date();
   chores.open();
   food.refresh();
+  movie.refresh();
   startTimers();
   // 關著的那段時間：牠們自己吃、自己上廁所、可能生病
   pets.catchUp();
@@ -2469,6 +2474,96 @@ function onVisibilityChange() {
 let started = false;
 /** 畫面在前景（切到背景時窗外也停） */
 const pageOn = ref(true);
+
+// ===== 一起看電影 =====
+const userStore = useUserStore();
+const panel = ref<HousePanel | null>(null);
+/** 正在玩做菜：房間裡的他和寵物先停下來 */
+const cooking = ref(false);
+/** 停在客廳、沒有被別的面板蓋住 */
+const inLiving = computed(() => STRIP_ROOMS[viewIdx.value] === "living" && !editMode.value && !cooking.value);
+/** 約得到他看電影：在家、沒在忙、沒在泡澡；躺著也可以叫起來（真的睡覺時間不行） */
+const movieFree = computed(() => isHome.value && !soaking.value && !walkUntil.value && status.value === "home");
+const movie = useHouseMovie({
+  charId: residentId,
+  pronoun,
+  act: life.act,
+  walking: life.walking,
+  home: life.home,
+  free: movieFree,
+  lying,
+  visible: computed(() => pageOn.value && loaded.value && inLiving.value),
+  late: computed(() => scene.value === "night"),
+  ask: life.ask,
+  moveOn: life.moveOn,
+  speak: play.speak,
+  react: play.react,
+  notify: play.showNotice,
+  gather: () => {
+    const near = kitties.filter((k) => k.cat.value && !k.away.value && k.kind.value !== "ferret").sort((a, b) => b.cat.value!.affinity - a.cat.value!.affinity);
+    near[0]?.cuddle("nap-sofa");
+    near[1]?.cuddle("nap-rug");
+  },
+  startle: () => kitties.forEach((k) => k.cat.value && k.me.room === "living" && k.spook()),
+});
+/** 「想看」的片子：從書影記錄來 */
+const movieWants = computed(() => userStore.mediaLogs.filter((l) => l.status === "want" && ["movie", "anime", "drama"].includes(l.mediaType)).slice(-12).reverse().map((l) => ({ id: l.id, title: l.title })));
+function startMovie(film: Parameters<typeof movie.start>[0]) {
+  now.value = new Date();
+  if (!movie.start(film)) return;
+  panel.value = null;
+  scrollToRoom(stripIndex("living"));
+}
+async function finishMovie(mine: number, note: string, his: number, log: boolean) {
+  const done = movie.finish(mine, note, his);
+  if (!done) return;
+  play.showNotice("票根收好了：點沙發可以看", true);
+  if (!log) return;
+  const t = done.ticket;
+  const extra = { status: "finished" as const, timestamp: Date.now(), ...(mine ? { rating: mine } : {}), note: [t.note, `和${residentName.value}一起看的`].filter(Boolean).join("，") };
+  try {
+    // 使用者資料還沒讀好就存，會把原本的蓋掉：先等它讀完
+    if (!userStore.personas.length && !userStore.mediaLogs.length) await userStore.loadUserData();
+    if (done.logId && userStore.mediaLogs.some((l) => l.id === done.logId)) await userStore.updateMediaLog(done.logId, extra);
+    else await userStore.addMediaLog({ ...createMediaLog(t.title, "movie"), ...extra, genre: GENRE_BY_ID[t.genre].name });
+  } catch {
+    play.showNotice("書影記錄沒存成功，票根有收好");
+  }
+}
+/** 放映中整條房間往上移：沙發剛好在按鈕列上面，不會被蓋住 */
+const CINEMA_LIFT = 176;
+const lift = computed(() => (movie.now.value && inLiving.value && !menuOpen.value ? CINEMA_LIFT : 0));
+/** 茶几上的爆米花（放映中才有） */
+const cornSpot = computed(() => {
+  const table = movie.now.value ? roomItems.value.living?.find((i) => i.id === "coffee-table") : undefined;
+  if (!table) return null;
+  const size = foodSize("popcorn");
+  const box = { x: table.x + 15, y: table.y + 3 - size.h, ...size };
+  return { box, style: { ...boxStyle("living", box), zIndex: zOf(table.depth) + 2 } };
+});
+/** 飛出去的爆米花：從桶子拋到他嘴邊 */
+const kernels = ref<{ key: number; style: Record<string, string> }[]>([]);
+let kernelKey = 0;
+function throwCorn() {
+  const c = cornSpot.value;
+  if (!c || !movie.watching.value) return;
+  movie.popcorn();
+  const x = c.box.x + 4 + Math.random() * 3;
+  kernels.value = [
+    ...kernels.value.slice(-4),
+    {
+      key: ++kernelKey,
+      style: { left: `${u(stripX({ room: "living", x }))}px`, top: `${u(c.box.y - 2)}px`, "--dx": `${u(life.me.x - 2 - x)}px`, "--dy": `${u(life.me.y - charUnits.value * 0.52 - c.box.y)}px` },
+    },
+  ];
+}
+const cinemaStyle = computed(() => {
+  const g = movie.genre.value?.glow ?? ["#fff", "#fff"];
+  return { left: `${STRIP_ROOMS.indexOf("living") * roomPx.value}px`, width: `${roomPx.value}px`, height: `${u(ROOM_H)}px`, "--a": g[0], "--b": g[1] };
+});
+/** 他閉著眼：打瞌睡、笑到瞇起來（閉眼的圖疊在臉上） */
+const eyesShut = computed(() => (movie.beat.value?.kind === "doze" || movie.body.value === "laugh" ? (himFace.value?.shut ?? null) : null));
+
 
 onMounted(async () => {
   measure();
@@ -2612,7 +2707,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
     <!-- 四間房排成一條 -->
     <div
       class="ph-strip"
-      :style="{ width: `${stripPx}px`, transform: `translate3d(${stripOffset - scrollX}px, 0, 0)` }"
+      :class="{ 'is-lifted': lift }"
+      :style="{ width: `${stripPx}px`, transform: `translate3d(${stripOffset - scrollX}px, 0, 0)`, translate: `0 ${-lift}px` }"
     >
       <div
         v-for="(room, idx) in STRIP_ROOMS"
@@ -2705,10 +2801,11 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <div
           v-if="dollPose"
           class="ph-me-sprite ph-doll"
-          :class="{ 'is-hop': !life.walking.value && !soaking && (meAct?.hop || play.mood.value === 'happy'), 'is-busy': !!working }"
+          :class="{ 'is-hop': !life.walking.value && !soaking && (meAct?.hop || play.mood.value === 'happy'), 'is-busy': !!working, 'is-jolt': movie.body.value === 'jolt', 'is-giggle': movie.body.value === 'laugh' }"
           :style="spriteStyle"
         >
           <img v-for="(src, n) in dollFrames" v-show="n === dollFrame" :key="n" :src="src" alt="" draggable="false" />
+          <img v-if="eyesShut && dollPoseKey === 'front'" :src="eyesShut" alt="" draggable="false" />
         </div>
         <img
           v-else-if="dollChecked"
@@ -2921,6 +3018,16 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" :blocks="blockMaps.pet[toyPet.me.room]" @hint="toyHint = $event" @end="endToy" />
       </template>
 
+      <!-- 一起看電影：關燈，螢幕在你這邊，光從前面照進來 -->
+      <button v-if="cornSpot && !editMode" class="ph-corn" :style="cornSpot.style" :aria-label="`爆米花，點了丟一顆給${pronoun}`" @click.stop="throwCorn"><FoodIcon name="popcorn" :k="s" /></button>
+      <Transition name="ph-cinema">
+        <div v-if="movie.watching.value && !movie.over.value" class="ph-cinema" :class="{ 'is-offscreen': !inLiving || !pageOn }" :style="cinemaStyle" aria-hidden="true">
+          <i></i><i></i>
+          <b v-if="movie.beat.value && movie.beat.value.kind !== 'doze'" :key="movie.beat.value.key" :class="`is-${movie.beat.value.kind}`"></b>
+        </div>
+      </Transition>
+      <span v-for="k in kernels" :key="`corn-${k.key}`" class="ph-kernel" :style="k.style" aria-hidden="true"><FoodIcon name="kernel" :k="s" /></span>
+
       <!-- 你端上桌的菜：等他來吃 -->
       <div v-if="servedSpot && !editMode" class="ph-served" :style="servedSpot.style" aria-hidden="true">
         <FoodIcon :name="servedSpot.name" :k="s" />
@@ -2948,7 +3055,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
 
     <!-- 時間的光線（multiply：白色＝不變） -->
     <div v-if="lightOn && loaded" class="ph-light" :class="`is-${scene}`" aria-hidden="true">
-      <div class="ph-light-strip" :style="{ width: `${stripPx}px`, transform: `translate3d(${stripOffset - scrollX}px, 0, 0)` }">
+      <div class="ph-light-strip" :style="{ width: `${stripPx}px`, transform: `translate3d(${stripOffset - scrollX}px, 0, 0)`, translate: `0 ${-lift}px` }">
         <HouseLight v-for="(l, idx) in lights" :key="l.room" :room="l.room" :items="roomItems[l.room]" :state="l.state" :floor-top="floorTop(l.room)" :style="{ left: `${idx * roomPx}px`, width: `${roomPx}px`, height: `${u(ROOM_H)}px` }" />
       </div>
     </div>
@@ -3020,6 +3127,8 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <button class="ph-edit-btn" @click="resetRoom">還原這間</button>
         <button class="ph-edit-btn is-primary" @click="finishEdit">完成</button>
       </div>
+      <!-- 放映中：下面是反應按鈕（HouseMovie） -->
+      <template v-else-if="movie.now.value && inLiving && !seek.playing.value && !toyPet && !heldPet"></template>
       <!-- 在玩、抱著牠：下面換成怎麼玩 -->
       <div v-else-if="seek.playing.value" class="ph-edit-bar">
         <span class="ph-edit-text" aria-live="polite">{{ seek.line.value }}</span>
@@ -3081,6 +3190,26 @@ function labelStyle(room: RoomId, it: RenderItem) {
         @cook="openPanel('cook')"
       />
 
+      <HouseMovie
+        :open="panel === 'movie'"
+        :now="movie.now.value"
+        :over="movie.over.value"
+        :tickets="movie.tickets.value"
+        :beat="movie.beat.value"
+        :watching="movie.watching.value"
+        :here="inLiving && loaded && !menuOpen && !panel && !seek.playing.value && !petBusy"
+        :pronoun="pronoun"
+        :free="movieFree"
+        :wants="movieWants"
+        :minute="now.getTime()"
+        :his-side="movie.hisSide"
+        @close="panel = null"
+        @start="startMovie"
+        @react="movie.respond"
+        @cancel="movie.cancel"
+        @done="finishMovie"
+        @drop="movie.dropTicket"
+      />
       <HouseCatSheet
         :open="catSheetOpen"
         :home="pets.home.value"
@@ -3187,6 +3316,22 @@ function labelStyle(room: RoomId, it: RenderItem) {
   top: 0;
   height: 100%;
   will-change: transform;
+}
+
+.ph-strip,
+.ph-light-strip {
+  transition: translate 700ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+/* 看電影時往上移，下面空出來的一條 */
+.ph-strip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 180px;
+  background: #1d1628;
 }
 
 /* 不能有 z-index、transform：裡面每件家具要跟他、寵物排在同一條順序裡（houseDepth.ts） */
@@ -3343,6 +3488,126 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-fx.is-sleepy span:nth-child(1) { left: 6px; }
 
 /* 他留的東西 */
+/* 看電影：整間暗下來；前面（畫面下面）的光一亮一暗，只動透明度 */
+.ph-cinema {
+  position: absolute;
+  top: 0;
+  z-index: 1590;
+  pointer-events: none;
+  /* 上面暗、沙發那一帶亮一點：眼睛會看向他 */
+  background: linear-gradient(rgba(17, 14, 38, 0.8), rgba(17, 14, 38, 0.72) 55%, rgba(17, 14, 38, 0.36) 88%);
+}
+.ph-cinema i {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(95% 52% at 50% 104%, var(--a), transparent);
+  opacity: 0.5;
+  animation: ph-flicker 7s steps(1) infinite;
+}
+.ph-cinema i:nth-of-type(2) {
+  background: radial-gradient(95% 52% at 50% 104%, var(--b), transparent);
+  animation-name: ph-flicker-b;
+  animation-duration: 9s;
+}
+@keyframes ph-flicker {
+  0% { opacity: 0.5; }
+  14% { opacity: 0.38; }
+  22% { opacity: 0.56; }
+  37% { opacity: 0.3; }
+  52% { opacity: 0.52; }
+  61% { opacity: 0.44; }
+  80% { opacity: 0.18; }
+  91% { opacity: 0.46; }
+}
+@keyframes ph-flicker-b {
+  0% { opacity: 0.1; }
+  18% { opacity: 0.3; }
+  33% { opacity: 0.05; }
+  55% { opacity: 0.36; }
+  70% { opacity: 0.12; }
+  86% { opacity: 0.4; }
+}
+/* 瞬間：整間閃一下那個顏色 */
+.ph-cinema b {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: ph-flash 900ms ease-out;
+}
+.ph-cinema b.is-scare { background: #e8efff; animation: ph-flash-hard 620ms steps(4); }
+.ph-cinema b.is-love, .ph-cinema b.is-peek { background: #f59bb0; }
+.ph-cinema b.is-laugh { background: #ffe08a; }
+.ph-cinema b.is-cry { background: #7fa4e0; }
+.ph-cinema b.is-wow { background: #ffb066; }
+@keyframes ph-flash {
+  20% { opacity: 0.4; }
+  100% { opacity: 0; }
+}
+@keyframes ph-flash-hard {
+  0% { opacity: 0.75; }
+  30% { opacity: 0; }
+  55% { opacity: 0.5; }
+  100% { opacity: 0; }
+}
+.ph-cinema-enter-active,
+.ph-cinema-leave-active {
+  transition: opacity 1.2s ease;
+}
+.ph-cinema-enter-from,
+.ph-cinema-leave-to {
+  opacity: 0;
+}
+.ph-corn {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+/* 桶子很小：點得到的範圍放大 */
+.ph-corn::after {
+  content: "";
+  position: absolute;
+  inset: -14px -10px -10px;
+}
+.ph-corn:active .food-icon {
+  transform: translateY(-2px);
+}
+.ph-kernel {
+  position: absolute;
+  z-index: 1595;
+  pointer-events: none;
+  opacity: 0;
+  animation: ph-kernel-y 560ms cubic-bezier(0.2, 0.75, 0.5, 1);
+}
+.ph-kernel > * {
+  animation: ph-kernel-x 560ms linear;
+}
+@keyframes ph-kernel-y {
+  0% { opacity: 1; transform: translateY(0); }
+  70% { transform: translateY(calc(var(--dy) - 26px)); }
+  92% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(var(--dy)); }
+}
+@keyframes ph-kernel-x {
+  to { transform: translateX(var(--dx)); }
+}
+/* 嚇到：彈起來；笑：一直抖 */
+.ph-me-sprite.is-jolt {
+  animation: ph-jolt 420ms steps(5);
+}
+.ph-me-sprite.is-giggle {
+  animation: ph-giggle 260ms steps(2) 5;
+}
+@keyframes ph-jolt {
+  20% { translate: 0 -14px; }
+  55% { translate: -4px 0; }
+  75% { translate: 4px 0; }
+}
+@keyframes ph-giggle {
+  50% { translate: 0 -3px; }
+}
+
 /* 你端上桌的菜 */
 .ph-served {
   position: absolute;
@@ -4290,6 +4555,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
 
 /* 他不在畫面上（在別間）：跳、Z、蒸氣都先停，滑過去看到了再動 */
 .is-offscreen.ph-gift,
+.is-offscreen.ph-cinema i,
 .is-offscreen.ph-steam i,
 .is-offscreen .ph-bath-bubble,
 .is-offscreen .ph-bath-water,
@@ -4301,6 +4567,19 @@ function labelStyle(room: RoomId, it: RenderItem) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ph-strip,
+  .ph-light-strip {
+    transition: none;
+  }
+  /* 看電影不閃光 */
+  .ph-cinema i,
+  .ph-me-sprite.is-jolt,
+  .ph-me-sprite.is-giggle {
+    animation: none;
+  }
+  .ph-cinema b {
+    display: none;
+  }
   /* 清掉就直接淡出，工具和亮晶晶不出現 */
   .ph-star,
   .ph-ghost:not(.is-shine) .ph-tool:not(.is-work) {
