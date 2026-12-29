@@ -169,8 +169,8 @@ export type FurnitureAction =
   /** 小屋自己的功能 */
   | { kind: "panel"; panel: HousePanel; to: string };
 
-/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影 */
-export type HousePanel = "cook" | "shopping" | "movie";
+/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影、他的日記 */
+export type HousePanel = "cook" | "shopping" | "movie" | "diary";
 
 /** 家具 → 打開什麼。沒列的（或功能還沒做的）點了沒反應，只能在編輯時移動 */
 export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> = {
@@ -195,6 +195,8 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     phone: { kind: "app", app: "peek-phone", to: "偷看手機" },
     bed: { kind: "bed", to: "哄睡、叫起床" },
     "floor-box": { kind: "app", app: "settings", to: "設定" },
+    "photo-landscape": { kind: "panel", panel: "diary", to: "日記" },
+    "photo-heart": { kind: "panel", panel: "diary", to: "日記" },
   },
   kitchen: {
     fridge: { kind: "app", app: "delivery", to: "外賣" },
@@ -215,7 +217,6 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
 
 /** 家具對應、但還沒做的功能：放在「全部 App」裡，標「還沒開放」 */
 export const COMING_SOON: { label: string; where: string }[] = [
-  { label: "日記", where: "臥室的相框" },
   { label: "記帳", where: "廚房的餐桌" },
   { label: "洗衣和換季", where: "浴室的毛巾" },
 ];
@@ -266,6 +267,7 @@ export const ACTS: Record<string, ActDef> = {
   door: { room: "living", x: 114, y: 160, anchor: "door", pose: "back", label: "等外送" },
   // 坐在書桌前的電競椅上（椅子中間；椅子搬了跟著走）
   pc: { room: "bedroom", x: 63, y: 157, anchor: "chair", pose: "back", label: "打電腦", seat: "chair" },
+  diary: { room: "bedroom", x: 63, y: 157, anchor: "chair", pose: "back", label: "寫日記", seat: "chair" },
   read: { room: "bedroom", x: 20, y: 160, anchor: "bookshelf", pose: "back", label: "找書看" },
   bedphone: { room: "bedroom", x: 36, y: 238, anchor: "bed", pose: "phone", label: "坐在床邊滑手機", on: "bed" },
   daze: { room: "bedroom", x: 92, y: 196, pose: "sad", label: "發呆" },
@@ -288,8 +290,8 @@ export type Scene = "day" | "dusk" | "night";
 
 /** 白天、黃昏、晚上各做什麼的機率（照設計稿） */
 export const ACT_WEIGHTS: Record<Scene, Record<string, number>> = {
-  night: { sleep: 10, bedphone: 2, brush: 1, shower: 1, fridge: 1 },
-  dusk: { cook: 4, eat: 3, dishes: 2, sofa: 2, tv: 2, shower: 2, pc: 2, fridge: 1, door: 1 },
+  night: { sleep: 10, bedphone: 2, diary: 1, brush: 1, shower: 1, fridge: 1 },
+  dusk: { cook: 4, eat: 3, diary: 1, dishes: 2, sofa: 2, tv: 2, shower: 2, pc: 2, fridge: 1, door: 1 },
   day: { tv: 2, game: 2, sofa: 3, workout: 1, door: 1, pc: 3, read: 2, bedphone: 2, daze: 1, fridge: 2, cook: 1, dishes: 1, eat: 1, brush: 1, mirror: 1 },
 };
 

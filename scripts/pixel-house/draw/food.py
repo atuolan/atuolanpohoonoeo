@@ -487,6 +487,34 @@ def kernel():
     return c.outline()
 
 
+def diary_book(big=True):
+    """他的日記本：藏在相框後面。big＝偷看小遊戲裡的，小的是房間裡露出來的一角"""
+    if not big:
+        c = Cv(8, 10)
+        c.rect(1, 1, 6, 8, "#5f86a8").rect(1, 1, 1, 8, "#46667f").rect(3, 3, 3, 2, "#f3ead6").rect(6, 2, 1, 6, "#fbf6ea")
+        return c.outline()
+    c = Cv(32, 40)
+    c.rect(2, 2, 27, 36, "#5f86a8").rect(2, 2, 4, 36, "#46667f").rect(2, 36, 27, 2, "#46667f").rect(8, 3, 20, 1, "#83a7c6")
+    c.rect(28, 4, 2, 32, "#fbf6ea").rect(28, 8, 2, 1, "#d9cdb4").rect(28, 14, 2, 1, "#d9cdb4").rect(28, 20, 2, 1, "#d9cdb4").rect(28, 26, 2, 1, "#d9cdb4")
+    c.rect(10, 9, 15, 10, "#f3ead6").rect(12, 12, 11, 1, "#b9a98c").rect(12, 15, 7, 1, "#b9a98c")
+    c.art(13, 25, [".r.r.", "rrrrr", "rrrrr", ".rrr.", "..r.."], {"r": "#e8627a"})
+    c.rect(24, 2, 2, 36, "#3b5468")
+    return c.outline()
+
+
+def photo_frame():
+    """偷看日記：前面的大相框（跟臥室牆上那個風景相框同一張）"""
+    c = Cv(46, 50)
+    c.rect(1, 1, 44, 48, "#b0733f").rect(1, 1, 44, 2, "#d99b55").rect(1, 1, 2, 48, "#c98a4b").rect(1, 47, 44, 2, "#8a5a2b").rect(43, 1, 2, 48, "#8a5a2b")
+    c.rect(6, 6, 34, 38, "#fffaf0").rect(9, 9, 28, 32, "#a9d8ee")
+    c.ell(27, 12, 7, 7, "#fff1bf").rect(12, 14, 8, 2, "#ffffff").rect(14, 13, 4, 1, "#ffffff")
+    c.art(9, 22, ["....mm..............mm......", "...mmmm...........mmmmm.....", "..mmmmmm.......mmmmmmmmm....", ".mmmmmmmmm...mmmmmmmmmmmmm..", "mmmmmmmmmmmmmmmmmmmmmmmmmmmm", "mmmmmmmmmmmmmmmmmmmmmmmmmmmm"], {"m": "#8fb0c9"})
+    c.rect(9, 28, 28, 13, "leaf1").rect(9, 28, 28, 1, "#a9d49a").rect(9, 35, 28, 6, "leaf2")
+    c.rect(16, 30, 7, 6, "wh").rect(15, 29, 9, 2, "r1").rect(16, 28, 7, 1, "r1").rect(19, 33, 2, 3, "#b0733f")
+    c.rect(28, 31, 1, 5, "#8a5a2b").ell(25, 25, 7, 7, "leaf2").rect(27, 26, 2, 2, "leaf1")
+    return c.outline()
+
+
 def backdrop(kind):
     w, h, top = 130, 120, 26
     c = Cv(w, h)
@@ -539,6 +567,9 @@ def sprites():
     out["bag"] = grocery_bag().im
     out["popcorn"] = popcorn().im
     out["kernel"] = kernel().im
+    out["diary"] = diary_book(False).im
+    out["diary-big"] = diary_book().im
+    out["frame-big"] = photo_frame().im
     out["bg-wood"] = backdrop("wood").im
     out["bg-stove"] = backdrop("stove").im
     return out

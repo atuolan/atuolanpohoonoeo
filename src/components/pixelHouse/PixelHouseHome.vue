@@ -21,6 +21,9 @@ import HouseCatSheet from "./HouseCatSheet.vue";
 import HouseCage from "./HouseCage.vue";
 import HouseCook from "./HouseCook.vue";
 import HouseShopping from "./HouseShopping.vue";
+import HouseDiary from "./HouseDiary.vue";
+import { DIARY_LINES, pickOf } from "./houseDiary";
+import { useHouseDiary } from "./useHouseDiary";
 import HouseMovie from "./HouseMovie.vue";
 import FoodIcon from "./FoodIcon.vue";
 import { spriteSize as foodSize } from "./cook/draw";
@@ -104,7 +107,7 @@ import PixelWaveMenu, { type MenuTodo } from "./PixelWaveMenu.vue";
 import { houseTodos, type Ledger, type TodoIcon } from "./houseTodo";
 import { loadTodayLedger } from "./wardrobeShop";
 import type { PickerNews } from "./HouseNewsPicker.vue";
-import { buildNewsShare, HOUSE_NEWS_EVENT, loadNews, markTold, newsFor, newsHouseText, saveNews, type HouseNews } from "./houseNews";
+import { logHouseNews, buildNewsShare, HOUSE_NEWS_EVENT, loadNews, markTold, newsFor, newsHouseText, saveNews, type HouseNews } from "./houseNews";
 import { houseNewsTime } from "@/utils/houseNewsShare";
 import { sendHouseNewsToChat } from "@/services/houseNewsChat";
 import {
@@ -1878,6 +1881,7 @@ function openPanel(p: HousePanel) {
   showAll.value = false;
   now.value = new Date();
   panel.value = p;
+  if (p === "diary") void diary.load();
 }
 
 /** 他能在旁邊看你做菜：在家、醒著、沒在忙 */
@@ -1889,6 +1893,34 @@ const himFace = computed(() => {
   // 自動做的閉眼圖跟正面同一個位置；另外畫的睡覺圖就對不上，不用
   return open ? { open, shut: (!doll.value?.poses[SLEEP_POSE] && look?.[SLEEP_POSE]?.[0]) || null } : null;
 });
+// ----- 他的日記 -----
+const diary = useHouseDiary(residentId);
+const himBack = computed(() => {
+  const back = composedLook.value?.back?.[0];
+  return back && himFace.value ? { back, front: himFace.value.open } : null;
+});
+/** 相框旁邊露出來的一角：有沒看過的才有 */
+const diaryTip = computed(() => {
+  const at = diary.unread.value ? roomItems.value.bedroom?.find((i) => i.id === "photo-landscape") : undefined;
+  if (!at) return null;
+  const size = foodSize("diary");
+  return { ...boxStyle("bedroom", { x: at.x - 4, y: at.y + 3, ...size }), zIndex: LAYER.wallShade };
+});
+let diaryTimer: ReturnType<typeof setTimeout> | null = null;
+function afterDiary(how: "sneaked" | "gaveUp" | "asked" | "alone" | "old") {
+  if (how === "gaveUp" || how === "asked") {
+    if (isHome.value) play.react("happy", pickOf(DIARY_LINES.after));
+    logHouseNews("{user}看了{char}的日記，{char}害羞了", "user");
+  } else if (how === "sneaked") {
+    play.showNotice(`沒有被發現，相框推回去了`, true);
+    // 過一下他才覺得怪怪的
+    if (diaryTimer) clearTimeout(diaryTimer);
+    diaryTimer = setTimeout(() => {
+      if (himFree.value && !document.hidden && Math.random() < 0.6) play.speak(pickOf(DIARY_LINES.unaware), 3500);
+    }, 9000);
+  }
+}
+
 /** 會來偷吃的：在家、醒著的貓狗雪貂，最親的那隻 */
 const beggar = computed(() => {
   const k = kitties.filter((x) => x.cat.value && !x.away.value && !x.listless.value).sort((a, b) => b.cat.value!.affinity - a.cat.value!.affinity)[0];
@@ -2211,7 +2243,7 @@ let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClick = false;
 
 /** 蓋在房間上的面板（全部 App、衣櫃、擺件商店、側邊選單）：在上面滑不要帶動房間 */
-const OVERLAY_SELECTOR = ".ph-edit-bar, .ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs, .hs-wrap, .ck-play, .ck-result-wrap";
+const OVERLAY_SELECTOR = ".ph-edit-bar, .ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs, .hs-wrap, .di-play, .ck-play, .ck-result-wrap";
 
 function onPointerDown(e: PointerEvent) {
   if (ptr || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -2606,7 +2638,7 @@ onUnmounted(() => {
   stopSpotlight();
   resizeObs?.disconnect();
   stopTimers();
-  for (const t of [walkTimer, greetTimer, voiceTimer, cageFxTimer]) if (t) clearTimeout(t);
+  for (const t of [diaryTimer, walkTimer, greetTimer, voiceTimer, cageFxTimer]) if (t) clearTimeout(t);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   if (longPressTimer) clearTimeout(longPressTimer);
   window.removeEventListener(CHAT_UNREAD_CHANGED_EVENT, onChatEvent);
@@ -3018,10 +3050,13 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" :blocks="blockMaps.pet[toyPet.me.room]" @hint="toyHint = $event" @end="endToy" />
       </template>
 
+      <!-- 相框後面露出來的日記本（有新的一篇） -->
+      <FoodIcon v-if="diaryTip" name="diary" :k="s" class="ph-served" :style="diaryTip" />
+
       <!-- 一起看電影：關燈，螢幕在你這邊，光從前面照進來 -->
       <button v-if="cornSpot && !editMode" class="ph-corn" :style="cornSpot.style" :aria-label="`爆米花，點了丟一顆給${pronoun}`" @click.stop="throwCorn"><FoodIcon name="popcorn" :k="s" /></button>
       <Transition name="ph-cinema">
-        <div v-if="movie.watching.value && !movie.over.value" class="ph-cinema" :class="{ 'is-offscreen': !inLiving || !pageOn }" :style="cinemaStyle" aria-hidden="true">
+        <div v-if="movie.watching.value && !movie.over.value" class="ph-cinema" :class="{ 'is-offscreen': !inLiving || !pageOn, 'is-dim': lightOn }" :style="cinemaStyle" aria-hidden="true">
           <i></i><i></i>
           <b v-if="movie.beat.value && movie.beat.value.kind !== 'doze'" :key="movie.beat.value.key" :class="`is-${movie.beat.value.kind}`"></b>
         </div>
@@ -3209,6 +3244,23 @@ function labelStyle(room: RoomId, it: RenderItem) {
         @cancel="movie.cancel"
         @done="finishMovie"
         @drop="movie.dropTicket"
+      />
+      <HouseDiary
+        :open="panel === 'diary'"
+        :char-name="residentName"
+        :pronoun="pronoun"
+        :pages="diary.pages.value"
+        :book="diary.book.value"
+        :seen-at="diary.seenAt.value"
+        :him="!isHome ? 'away' : lying ? 'asleep' : 'awake'"
+        :look="himBack"
+        @close="panel = null"
+        @seen="diary.markSeen"
+        @ask="play.speak($event, 3000)"
+        @after="afterDiary"
+        @playing="setCooking"
+        @favorite="diary.toggleFavorite"
+        @chat="panel = null; openChat()"
       />
       <HouseCatSheet
         :open="catSheetOpen"
@@ -3496,6 +3548,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
   pointer-events: none;
   /* 上面暗、沙發那一帶亮一點：眼睛會看向他 */
   background: linear-gradient(rgba(17, 14, 38, 0.8), rgba(17, 14, 38, 0.72) 55%, rgba(17, 14, 38, 0.36) 88%);
+}
+/* 黃昏、晚上本來就有一層暗，不要疊太黑 */
+.ph-cinema.is-dim {
+  background: linear-gradient(rgba(17, 14, 38, 0.6), rgba(17, 14, 38, 0.45) 55%, rgba(17, 14, 38, 0.06) 88%);
 }
 .ph-cinema i {
   position: absolute;

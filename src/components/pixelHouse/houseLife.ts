@@ -41,6 +41,8 @@ export interface HouseLifeState {
   kitchen: KitchenState;
   /** 一起看電影：正在放的片子、票根 */
   movie: MovieState;
+  /** 每個角色的日記你看到哪一篇（那篇的時間） */
+  diarySeen: Record<string, number>;
 }
 
 const STORAGE_KEY = "pixel_house_life";
@@ -69,6 +71,7 @@ export function defaultHouseLifeState(now: Date = new Date()): HouseLifeState {
     tuck: null,
     kitchen: emptyKitchen(),
     movie: emptyMovie(),
+    diarySeen: {},
   };
 }
 
@@ -99,6 +102,7 @@ export function parseHouseLifeState(raw: unknown, now: Date = new Date()): House
     tuck: parseTuck(r.tuck, now.getTime()),
     kitchen: parseKitchen(r.kitchen, now.getTime()),
     movie: parseMovie(r.movie, now.getTime()),
+    diarySeen: parseTimes(r.diarySeen),
   };
 }
 
@@ -111,6 +115,12 @@ export function clockWentBack(state: HouseLifeState, now: Date): boolean {
  * 換日了就清掉每日次數。時間被往回調時不清（不然往回調一天就能再領一次）。
  * 回傳新的狀態，不改原本的。
  */
+/** 名字 → 時間；壞掉的不收 */
+function parseTimes(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] > 0));
+}
+
 export function rollDay(state: HouseLifeState, now: Date): HouseLifeState {
   if (clockWentBack(state, now)) return state;
   const today = dayKey(now);
