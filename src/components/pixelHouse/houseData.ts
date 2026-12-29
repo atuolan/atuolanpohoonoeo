@@ -169,8 +169,8 @@ export type FurnitureAction =
   /** 小屋自己的功能 */
   | { kind: "panel"; panel: HousePanel; to: string };
 
-/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影、他的日記、洗衣和換季 */
-export type HousePanel = "cook" | "shopping" | "movie" | "diary" | "laundry";
+/** 小屋自己的功能（各自一個面板）：做菜、購物清單、一起看電影、他的日記、洗衣和換季、記帳 */
+export type HousePanel = "cook" | "shopping" | "movie" | "diary" | "laundry" | "ledger";
 
 /** 家具 → 打開什麼。沒列的（或功能還沒做的）點了沒反應，只能在編輯時移動 */
 export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> = {
@@ -202,6 +202,7 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
     fridge: { kind: "app", app: "delivery", to: "外賣" },
     stove: { kind: "panel", panel: "cook", to: "做菜" },
     pot: { kind: "panel", panel: "cook", to: "做菜" },
+    table: { kind: "panel", panel: "ledger", to: "記帳" },
     "spice-rack": { kind: "panel", panel: "shopping", to: "購物清單" },
     "canister-shelf": { kind: "panel", panel: "shopping", to: "購物清單" },
     window: { kind: "app", app: "weather", to: "天氣" },
@@ -216,9 +217,14 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
   },
 };
 
-/** 家具對應、但還沒做的功能：放在「全部 App」裡，標「還沒開放」 */
-export const COMING_SOON: { label: string; where: string }[] = [
-  { label: "記帳", where: "廚房的餐桌" },
+/** 小屋裡可以玩的：放在「全部 App」下面，點了直接打開；平常是點那件家具 */
+export const HOUSE_PLAYS: { panel: HousePanel; label: string; where: string; icon: string }[] = [
+  { panel: "cook", label: "做菜", where: "廚房的爐子", icon: "dish-pancake" },
+  { panel: "shopping", label: "購物清單", where: "廚房的調味料架", icon: "bag" },
+  { panel: "ledger", label: "記帳", where: "廚房的餐桌", icon: "c-income" },
+  { panel: "movie", label: "一起看電影", where: "客廳的沙發", icon: "popcorn" },
+  { panel: "diary", label: "日記", where: "臥室的相框", icon: "diary" },
+  { panel: "laundry", label: "洗衣和換季", where: "浴室的毛巾", icon: "c-shirt" },
 ];
 
 // ===== 他會做的事 =====

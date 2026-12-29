@@ -87,6 +87,15 @@ describe("小屋待辦", () => {
 });
 
 describe("小屋待辦：第二批寵物", () => {
+  it("衣服曬乾了、新日記、存錢筒滿了：帶去那一間或直接打開", () => {
+    const todos = houseTodos(input({ dryClothes: true, newDiary: true, pigFull: true, pronoun: "她" }));
+    expect(todos.map((t) => t.key)).toEqual(["cloth", "pig", "diary"]);
+    expect(todos.map((t) => t.go)).toEqual([{ kind: "room", room: "bath" }, { kind: "panel", panel: "ledger" }, { kind: "panel", panel: "diary" }]);
+    expect(todos[2].text).toBe("她寫了新日記");
+    // 都不是一定要處理的：不算進轉盤上的紅點
+    expect(todos.every((t) => t.tone === "coin")).toBe(true);
+  });
+
   it("雪貂藏的東西、蛇的飼養箱太乾、天竺鼠沒吃蔬菜、保溫燈快沒了", () => {
     const snake = { ...adoptCat("s", "corn", T0, () => 0.5, "s", "snake"), personality: "lazy" as const, clean: { v: 10, at: T0 }, lampUntil: T0 + 2 * 86_400_000 };
     const gp = { ...adoptCat("g", "ginger", T0, () => 0.5, "g", "guineaPig"), personality: "lazy" as const, vegAt: T0 - 3 * 86_400_000 };

@@ -10,6 +10,7 @@ import os
 
 from PIL import Image
 
+import ledger
 from kit import ROOT, Cv, hx
 
 OUT_JSON = os.path.normpath(os.path.join(ROOT, "..", "..", "src", "components", "pixelHouse", "cook", "food.json"))
@@ -572,6 +573,7 @@ def sprites():
     out["frame-big"] = photo_frame().im
     out["bg-wood"] = backdrop("wood").im
     out["bg-stove"] = backdrop("stove").im
+    out.update(ledger.sprites())
     return out
 
 

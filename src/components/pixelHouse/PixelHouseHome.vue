@@ -23,6 +23,9 @@ import HouseCook from "./HouseCook.vue";
 import HouseShopping from "./HouseShopping.vue";
 import HouseDiary from "./HouseDiary.vue";
 import HouseLaundry from "./HouseLaundry.vue";
+import HouseLedger from "./HouseLedger.vue";
+import { isFull } from "./houseLedger";
+import { useHouseLedger } from "./useHouseLedger";
 import LaundryLine from "./LaundryLine.vue";
 import { useHouseLaundry } from "./useHouseLaundry";
 import { DIARY_LINES, pickOf } from "./houseDiary";
@@ -711,6 +714,21 @@ const laundry = useHouseLaundry({
     if ("t-laundry" in chores.dirt.value) void chores.clean("t-laundry", "user");
   },
 });
+// ===== 記帳 =====
+const book = useHouseLedger();
+/** 養了存錢筒的話，餐桌右邊擺一隻小豬 */
+const pigSpot = computed(() => {
+  const goal = book.meta.value.goal;
+  const table = goal ? roomItems.value.kitchen.find((i) => i.id === "table") : undefined;
+  if (!goal || !table) return null;
+  const size = foodSize("pig-small");
+  return { full: isFull(goal), style: { ...boxStyle("kitchen", { x: table.x + table.w - size.w + 3, y: table.y + 3 - size.h, ...size }), zIndex: zOf(table.depth) + 1 } };
+});
+function pigSmashed() {
+  play.showNotice("存滿了！小豬敲開　＋30 金幣", true);
+  if (himFree.value) play.react("happy", "你做到了！");
+}
+
 /** 浴室牆上的曬衣繩（排風扇和窗戶中間那塊空的牆） */
 const linePlace = computed(() => ({ ...boxStyle("bath", { x: 23, y: 34, w: 76, h: 24 }), zIndex: LAYER.wall }));
 const lineLabel = computed(() => (laundry.dry.value ? "收衣服" : `衣服還沒乾，大約 ${laundry.waiting.value}`));
@@ -2071,6 +2089,9 @@ const todoIcons = computed<Record<TodoIcon, string>>(() => ({
   letter: giftImages.note,
   dish: giftImages.dish,
   stash: stashImage,
+  diary: pixelSvg(["oooooooo", "obbbbbbo", "obwwwbbo", "obwwwbbo", "obbbbbbo", "obbrbbbo", "obbbbbbo", "oooooooo"], { o: "#5b3a29", b: "#5f86a8", w: "#f3ead6", r: "#e8627a" }),
+  cloth: pixelSvg([".oo..oo.", "obboobbo", "obbbbbbo", "oobbbboo", ".obbbbo.", ".obbbbo.", ".obbbbo.", ".oooooo."], { o: "#5b3a29", b: "#9ccbe8" }),
+  pig: pixelSvg(["..oooo.o.", ".opppooo.", "opppppppo", "opppkpwwo", "opppppwwo", ".oppppoo.", ".opo.po..", ".oo..oo.."], { o: "#5b3a29", p: "#f2a9a3", k: "#5b3a29", w: "#f9cdc6" }),
 }));
 
 /** 跟著時鐘（一分鐘一次）和小屋的狀態重算；沒打開也要算，轉盤上的紅點要用 */
@@ -2085,6 +2106,9 @@ const todoList = computed(() =>
     mailReady: chores.mailReady.value,
     gifts: play.gifts.value,
     pronoun: pronoun.value,
+    dryClothes: laundry.dry.value,
+    newDiary: diary.unread.value,
+    pigFull: !!book.meta.value.goal && isFull(book.meta.value.goal),
   }),
 );
 const menuTodos = computed<MenuTodo[]>(() => todoList.value.map((t) => ({ key: t.key, text: t.text, note: t.note, tone: t.tone, icon: todoIcons.value[t.icon] })));
@@ -2204,6 +2228,7 @@ function onTodo(key: string) {
   const go = item.go;
   if (go.kind === "room") scrollToRoom(stripIndex(go.room));
   else if (go.kind === "pet") openCatSheet(go.id);
+  else if (go.kind === "panel") openPanel(go.panel);
   else openCatSheet("supplies");
 }
 
@@ -2235,6 +2260,7 @@ function tryGuide(action: GuideAction) {
   else if (action === "cat") openCatSheet();
   else if (action === "edit-layout") enterEdit();
   else if (action === "settings") emit("navigate", "settings");
+  else openPanel(action);
 }
 
 function backToCanvas() {
@@ -2666,6 +2692,7 @@ onMounted(async () => {
   await ensureResident();
   await refreshResident();
   laundry.refresh();
+  void book.loadMeta();
   if (residentId.value && status.value !== "away" && status.value !== "date") life.start();
   pets.catchUp();
   for (const k of kitties) k.start();
@@ -3116,6 +3143,9 @@ function labelStyle(room: RoomId, it: RenderItem) {
       </Transition>
       <span v-for="k in kernels" :key="`corn-${k.key}`" class="ph-kernel" :style="k.style" aria-hidden="true"><FoodIcon name="kernel" :k="s" /></span>
 
+      <!-- 存錢筒 -->
+      <div v-if="pigSpot && !editMode" class="ph-served" :style="pigSpot.style" aria-hidden="true"><FoodIcon name="pig-small" :k="s" /></div>
+
       <!-- 曬衣繩 -->
       <LaundryLine
         v-if="laundry.line.value && !editMode"
@@ -3312,6 +3342,16 @@ function labelStyle(room: RoomId, it: RenderItem) {
         @done="finishMovie"
         @drop="movie.dropTicket"
       />
+      <HouseLedger
+        :open="panel === 'ledger'"
+        :pronoun="pronoun"
+        :him="himFree"
+        :resident="!!residentId"
+        :face="himFace"
+        :ledger="book"
+        @close="panel = null"
+        @smashed="pigSmashed"
+      />
       <HouseLaundry
         :open="panel === 'laundry'"
         :pronoun="pronoun"
@@ -3378,6 +3418,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
         :badges="badges"
         @close="sheetOpen = false"
         @pick="pickSheetApp"
+        @play="sheetOpen = false; openPanel($event)"
         @edit-layout="enterEdit"
         @wardrobe="sheetOpen = false; openWardrobe(null)"
         @decor="sheetOpen = false; decorOpen = true"

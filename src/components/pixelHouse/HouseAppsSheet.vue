@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
  * 下面那一排打開的面板，兩種：
- * - apps：「全部 App」——所有 App（圖示跟下面那一排同一套）、還沒開放的家具功能
+ * - apps：「全部 App」——所有 App（圖示跟下面那一排同一套）、小屋裡可以玩的（做菜、看電影…）
  * - house：「小屋」——換外觀、擺件商店、寵物、移動家具、常用 App、怎麼玩、全局美化、切回畫布，小屋自己的功能都在這一個地方
  */
 import HouseAppTile from "./HouseAppTile.vue";
 import { HOUSE_APP_ICONS } from "./houseApps";
-import { COMING_SOON } from "./houseData";
+import FoodIcon from "./FoodIcon.vue";
+import { spriteSize } from "./cook/draw";
+import { HOUSE_PLAYS, type HousePanel } from "./houseData";
 
 defineProps<{
   open: boolean;
@@ -16,6 +18,7 @@ defineProps<{
 const emit = defineEmits<{
   close: [];
   pick: [app: string];
+  play: [panel: HousePanel];
   "edit-layout": [];
   "dock-apps": [];
   wardrobe: [];
@@ -25,6 +28,9 @@ const emit = defineEmits<{
   "back-to-canvas": [];
   guide: [];
 }>();
+
+/** 小圖大小不一樣：放大到差不多高，不超過 3 倍（可以是半格，圖還是清楚的） */
+const iconK = (name: string) => Math.max(0.5, Math.min(3, Math.floor((36 / Math.max(spriteSize(name).w, spriteSize(name).h)) * 2) / 2));
 
 function badgeText(n: number): string {
   return n > 99 ? "99+" : String(n);
@@ -83,12 +89,15 @@ function badgeText(n: number): string {
             </button>
           </div>
 
-          <h3 v-if="mode === 'apps'" class="ph-sheet-sub">還沒開放</h3>
-          <ul v-if="mode === 'apps'" class="ph-soon">
-            <li v-for="s in COMING_SOON" :key="s.label">
-              <span>{{ s.label }}</span><span class="ph-row-note">{{ s.where }}</span>
-            </li>
-          </ul>
+          <template v-if="mode === 'apps'">
+            <h3 class="ph-sheet-sub">小屋裡可以玩的</h3>
+            <div class="ph-plays">
+              <button v-for="p in HOUSE_PLAYS" :key="p.panel" class="ph-play" @click="emit('play', p.panel)">
+                <span class="ph-play-icon"><FoodIcon :name="p.icon" :k="iconK(p.icon)" /></span>
+                <span>{{ p.label }}<small>{{ p.where }}</small></span>
+              </button>
+            </div>
+          </template>
         </div>
       </section>
     </div>
@@ -179,8 +188,7 @@ function badgeText(n: number): string {
   transform: scale(0.92);
 }
 
-.ph-row:last-child,
-.ph-soon li:last-child {
+.ph-row:last-child {
   border-bottom: 0;
 }
 
@@ -269,25 +277,46 @@ function badgeText(n: number): string {
   opacity: 0.5;
 }
 
-.ph-soon {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 16px;
-  background: rgba(59, 42, 38, 0.04);
+.ph-plays {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
-.ph-soon li {
+.ph-play {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 11px 16px;
-  border-bottom: 1px solid rgba(59, 42, 38, 0.06);
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 16px;
+  background: #f6efe4;
+  color: inherit;
+  font-family: inherit;
   font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ph-play:active {
+  background: #eee2cf;
+}
+
+.ph-play small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
   opacity: 0.7;
+}
+
+.ph-play-icon {
+  flex: none;
+  width: 40px;
+  display: flex;
+  justify-content: center;
 }
 
 .ph-sheet-enter-active,

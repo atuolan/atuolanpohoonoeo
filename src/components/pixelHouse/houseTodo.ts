@@ -7,15 +7,15 @@
  */
 import { awayUntil, catStat, isCaged, walkOverdue, WALK_DUE_MS } from "./houseCat";
 import { DIRT_BY_ID } from "./houseChores";
-import { ROOM_NAMES, STRIP_ROOMS, type RoomId } from "./houseData";
+import { ROOM_NAMES, STRIP_ROOMS, type HousePanel, type RoomId } from "./houseData";
 import { GIFTS, type GiftKind } from "./houseLines";
 import { BOX_FULL_NEAT, isDaily, MESS_BY_ID, STASH_BY_ID, stockDays, SUPPLIES, SUPPLY_IDS, VEG_SICK_AFTER, type PetHome } from "./petHome";
 
-/** 點了去哪：滑到那一間、打開那隻寵物的面板、打開用品 */
-export type TodoGo = { kind: "room"; room: RoomId } | { kind: "pet"; id: string } | { kind: "supplies" };
+/** 點了去哪：滑到那一間、打開那隻寵物的面板、打開用品、打開家具的面板（日記、存錢筒…） */
+export type TodoGo = { kind: "room"; room: RoomId } | { kind: "panel"; panel: HousePanel } | { kind: "pet"; id: string } | { kind: "supplies" };
 
 /** 圖示（畫面那邊對應到小圖） */
-export type TodoIcon = "sick" | "urge" | "poop" | "litter" | "walk" | "cage" | "supply" | "dirt" | "letter" | "dish" | "stash";
+export type TodoIcon = "sick" | "urge" | "poop" | "litter" | "walk" | "cage" | "supply" | "dirt" | "letter" | "dish" | "stash" | "diary" | "cloth" | "pig";
 
 export interface TodoItem {
   key: string;
@@ -40,6 +40,10 @@ export interface TodoInput {
   gifts: { kind: GiftKind; text: string }[];
   /** 他、她 */
   pronoun: string;
+  /** 衣服曬乾了、他寫了新日記、存錢筒滿了 */
+  dryClothes?: boolean;
+  newDiary?: boolean;
+  pigFull?: boolean;
 }
 
 /** 籠子乾淨度低於這個就提醒換木屑 */
@@ -156,6 +160,8 @@ export function houseTodos(input: TodoInput): TodoItem[] {
   if (input.mailReady) {
     coin.push({ key: "mail", text: "信箱有今天的信", note: "在客廳，收下有金幣", icon: "letter", tone: "coin", go: { kind: "room", room: "living" } });
   }
+  if (input.dryClothes) coin.push({ key: "cloth", text: "衣服曬乾了", note: "在浴室，收下來有金幣", icon: "cloth", tone: "coin", go: { kind: "room", room: "bath" } });
+  if (input.pigFull) coin.push({ key: "pig", text: "存錢筒存滿了", note: "在廚房的餐桌，把小豬敲開", icon: "pig", tone: "coin", go: { kind: "panel", panel: "ledger" } });
   for (const g of input.gifts) {
     const def = GIFTS[g.kind];
     coin.push({
@@ -167,6 +173,8 @@ export function houseTodos(input: TodoInput): TodoItem[] {
       go: { kind: "room", room: def.room },
     });
   }
+
+  if (input.newDiary) coin.push({ key: "diary", text: `${p}寫了新日記`, note: "藏在臥室的相框後面", icon: "diary", tone: "coin", go: { kind: "panel", panel: "diary" } });
 
   return [...alert, ...care, ...coin];
 }
