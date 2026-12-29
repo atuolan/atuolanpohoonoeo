@@ -26,7 +26,7 @@ python3 -I scripts/pixel-house/draw_rooms.py --preview <資料夾> kitchen   # �
 
 `draw/view.py`：跟四間房一起畫，輸出 `public/pixel-house/view/`。
 
-- `day.png`、`dusk.png`、`night.png`：160×144，由上往下三層（天空、遠山、近處的小鎮），每層 160×48，左右要接得起來。滑動房間時三層各走各的速度（`roomView.ts` 的 `VIEW_FOLLOW`）
+- `day.png`、`dusk.png`、`night.png` 是夏天，`<時間>-spring／autumn／winter.png` 是另外三季（只改 `SEASONS` 裡的顏色）：160×144，由上往下三層（天空、遠山、近處的小鎮），每層 160×48，左右要接得起來。滑動房間時三層各走各的速度（`roomView.ts` 的 `VIEW_FOLLOW`）
 - `post-1.png`～`post-3.png`：26×282，廚房｜客廳、客廳｜臥室、臥室｜浴室中間的隔牆，滑動時從最前面掠過
 - 窗戶的玻璃要是空的（透明），風景墊在後面；玻璃的位置在 `draw/common.py` 的 `glass_of` 和 `roomView.ts` 的 `glassOf`，兩邊要一起改
 - 他洗澡時拉上的浴簾是 `bath/items/curtain-closed.png`（款式：`skins/bath/curtain/<款式>-closed.png`），要跟沒拉的一樣大
@@ -39,6 +39,15 @@ python3 -I scripts/pixel-house/draw_rooms.py --preview <資料夾> kitchen   # �
 - `tool-*.png`：掃把、拖把、抹布、海綿（打掃的那一下才出現）
 - 改了圖的大小，`DIRT` 的 `w`、`h`（便便是 `petHome.ts` 的 `MESS_SIZE`）要一起改，`houseMess.test.ts` 會檢查
 - 位置跟著旁邊那件家具（`anchor`）：平貼地上（`lies: "flat"`）、疊在家具上（`"on"`）、站在地上照底部排前後（不寫）。被家具蓋住也點得到，點的地方是另外一個透明按鈕
+
+### 小遊戲和面板的圖
+
+跟四間房一起畫，都收成大圖，位置寫進程式旁邊的 `.json`（不要手改）。
+
+- `draw/food.py`、`draw/ledger.py` → `cook/food.png`：食材、菜、鍋具、爆米花、日記本、記帳的分類和小豬。畫面上用 `<FoodIcon name="…">`
+- `draw/laundry.py` → `laundry/laundry.png`：洗衣服的圖。衣服畫成四階灰（`#e4e4e4 #c0c0c0 #9c9c9c #7e7e7e`），顯示時換成他衣服的顏色（`laundry/sheet.ts` 的 `tone`）；其他東西不要用到這四個灰
+
+- `draw/tv.py` → `living/tv-shows.png`：電視上播的，一列一個節目、一格 24×14、一列 8 格照順序播。列的順序跟 `houseTv.ts` 的 `TV_SHOWS` 一樣，要一起改
 
 ### 誰在前、誰在後
 

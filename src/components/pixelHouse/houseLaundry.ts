@@ -83,10 +83,10 @@ export function waitText(ms: number): string {
   return `${h} 個${half ? "半" : ""}小時`;
 }
 
-export const FOLD_PAY: Record<Stars, number> = { 1: 6, 2: 10, 3: 16 };
+export const FOLD_PAY: Record<Stars, number> = { 1: 25, 2: 40, 3: 60 };
 /** 一天最多賺這麼多（一天洗兩次就到了） */
-export const LAUNDRY_DAILY_CAP = 32;
-export const FIND_COINS = 5;
+export const LAUNDRY_DAILY_CAP = 120;
+export const FIND_COINS = 20;
 export function starsOf(scores: readonly number[]): Stars {
   const avg = scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : 0;
   return avg >= 0.86 ? 3 : avg >= 0.6 ? 2 : 1;

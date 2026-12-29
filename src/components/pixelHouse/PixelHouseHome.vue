@@ -24,7 +24,8 @@ import HouseShopping from "./HouseShopping.vue";
 import HouseDiary from "./HouseDiary.vue";
 import HouseLaundry from "./HouseLaundry.vue";
 import HouseLedger from "./HouseLedger.vue";
-import { isFull } from "./houseLedger";
+import { GOAL_COINS, isFull } from "./houseLedger";
+import { peakFrame, TV_FRAME_S, TV_FRAMES, TV_GLASS, TV_SHOWS, tvShow } from "./houseTv";
 import { useHouseLedger } from "./useHouseLedger";
 import LaundryLine from "./LaundryLine.vue";
 import { useHouseLaundry } from "./useHouseLaundry";
@@ -424,7 +425,7 @@ const lights = computed(() => {
   const watching = isHome.value && !life.walking.value ? ({ tv: "tv", game: "tv", pc: "monitor" } as const)[life.act.value] : undefined;
   return STRIP_ROOMS.map((room) => ({
     room,
-    state: { scene: scene.value, on: lampOn(room, scene.value, him) && !(room === "living" && movie.watching.value), screen: (room === life.me.room && watching) || null } as LightState,
+    state: { scene: scene.value, on: lampOn(room, scene.value, him) && !(room === "living" && movie.watching.value), screen: (room === "living" && movie.watching.value ? "tv" : room === life.me.room && watching) || null } as LightState,
   }));
 });
 
@@ -725,7 +726,7 @@ const pigSpot = computed(() => {
   return { full: isFull(goal), style: { ...boxStyle("kitchen", { x: table.x + table.w - size.w + 3, y: table.y + 3 - size.h, ...size }), zIndex: zOf(table.depth) + 1 } };
 });
 function pigSmashed() {
-  play.showNotice("存滿了！小豬敲開　＋30 金幣", true);
+  play.showNotice(`存滿了！小豬敲開　＋${GOAL_COINS} 金幣`, true);
   if (himFree.value) play.react("happy", "你做到了！");
 }
 
@@ -2650,6 +2651,33 @@ const cornSpot = computed(() => {
   const box = { x: table.x + 15, y: table.y + 3 - size.h, ...size };
   return { box, style: { ...boxStyle("living", box), zIndex: zOf(table.depth) + 2 } };
 });
+/** 電視的畫面：看電影播那一種片，他在看電視、打電動也會亮。看電影時整間變暗，只有電視不變暗 */
+const TV_URL = `${import.meta.env.BASE_URL}pixel-house/living/tv-shows.png`;
+const tvPlaying = computed(() => tvShow({ watching: movie.watching.value, over: movie.over.value, genre: movie.genre.value?.id, act: isHome.value && !life.walking.value ? life.act.value : undefined }));
+/** 他嚇到、大笑的那一刻，電視剛好演到那裡 */
+const tvCue = ref({ key: 0, frame: 0 });
+watch(
+  () => movie.beat.value,
+  (b) => {
+    const frame = b ? peakFrame(movie.genre.value?.id, b.kind) : null;
+    if (b && frame !== null) tvCue.value = { key: b.key, frame };
+  },
+);
+const tvSpot = computed(() => {
+  const tv = tvPlaying.value && !editMode.value ? roomItems.value.living?.find((i) => i.id === "tv") : undefined;
+  if (!tv || !tvPlaying.value) return null;
+  return {
+    key: `${tvPlaying.value}-${tvCue.value.key}`,
+    style: { ...boxStyle("living", { ...TV_GLASS, x: tv.x + TV_GLASS.x, y: tv.y + TV_GLASS.y }), zIndex: movie.watching.value ? 1591 : zOf(tv.depth) + 1, "--glow": movie.genre.value?.glow[0] ?? "transparent" },
+    film: {
+      backgroundImage: `url(${TV_URL})`,
+      backgroundSize: `100% ${TV_SHOWS.length * 100}%`,
+      backgroundPosition: `0 ${(TV_SHOWS.indexOf(tvPlaying.value) / (TV_SHOWS.length - 1)) * 100}%`,
+      animationDuration: `${TV_FRAMES * TV_FRAME_S}s`,
+      animationDelay: `${-tvCue.value.frame * TV_FRAME_S}s`,
+    },
+  };
+});
 /** 飛出去的爆米花：從桶子拋到他嘴邊 */
 const kernels = ref<{ key: number; style: Record<string, string> }[]>([]);
 let kernelKey = 0;
@@ -3133,7 +3161,10 @@ function labelStyle(room: RoomId, it: RenderItem) {
       <!-- 相框後面露出來的日記本（有新的一篇） -->
       <FoodIcon v-if="diaryTip" name="diary" :k="s" class="ph-served" :style="diaryTip" />
 
-      <!-- 一起看電影：關燈，螢幕在你這邊，光從前面照進來 -->
+      <!-- 電視的畫面 -->
+      <div v-if="tvSpot" class="ph-tv" :class="{ 'is-offscreen': !windowLively('living'), 'is-movie': movie.watching.value }" :style="tvSpot.style" aria-hidden="true"><i :key="tvSpot.key" :style="tvSpot.film"></i></div>
+
+      <!-- 一起看電影：關燈，光從前面照進來 -->
       <button v-if="cornSpot && !editMode" class="ph-corn" :style="cornSpot.style" :aria-label="`爆米花，點了丟一顆給${pronoun}`" @click.stop="throwCorn"><FoodIcon name="popcorn" :k="s" /></button>
       <Transition name="ph-cinema">
         <div v-if="movie.watching.value && !movie.over.value" class="ph-cinema" :class="{ 'is-offscreen': !inLiving || !pageOn, 'is-dim': lightOn }" :style="cinemaStyle" aria-hidden="true">
@@ -3680,6 +3711,29 @@ function labelStyle(room: RoomId, it: RenderItem) {
   pointer-events: none;
   /* 上面暗、沙發那一帶亮一點：眼睛會看向他 */
   background: linear-gradient(rgba(17, 14, 38, 0.8), rgba(17, 14, 38, 0.72) 55%, rgba(17, 14, 38, 0.36) 88%);
+}
+/* 電視的畫面：一列 8 格，一格一格換 */
+.ph-tv {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ph-tv.is-movie {
+  box-shadow: 0 0 26px 4px var(--glow);
+}
+.ph-tv i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 800%;
+  height: 100%;
+  background-repeat: no-repeat;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  animation: ph-tv 7.2s steps(8) infinite;
+}
+@keyframes ph-tv {
+  to { transform: translateX(-100%); }
 }
 /* 黃昏、晚上本來就有一層暗，不要疊太黑 */
 .ph-cinema.is-dim {
@@ -4744,6 +4798,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
 /* 他不在畫面上（在別間）：跳、Z、蒸氣都先停，滑過去看到了再動 */
 .is-offscreen.ph-gift,
 .is-offscreen.ph-cinema i,
+.is-offscreen.ph-tv i,
 .is-offscreen.ph-steam i,
 .is-offscreen .ph-bath-bubble,
 .is-offscreen .ph-bath-water,
@@ -4761,6 +4816,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
   }
   /* 看電影不閃光 */
   .ph-cinema i,
+  .ph-tv i,
   .ph-me-sprite.is-jolt,
   .ph-me-sprite.is-giggle {
     animation: none;

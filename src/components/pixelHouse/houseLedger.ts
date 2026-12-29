@@ -165,9 +165,9 @@ export const isFull = (g: Goal) => g.saved >= g.target;
 /** 敲幾下會破 */
 export const HITS = 3;
 /** 存滿敲開的時候小屋給的金幣 */
-export const GOAL_COINS = 30;
+export const GOAL_COINS = 300;
 /** 每天第一次記帳 */
-export const DAILY_COINS = 5;
+export const DAILY_COINS = 30;
 
 // ===== 讀存檔 =====
 
