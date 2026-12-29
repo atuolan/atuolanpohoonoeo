@@ -16,6 +16,12 @@ import { GIFTS, GIFT_ART, type GiftKind } from "./houseLines";
 import { PAW_ROWS, pixelSvg, SHADE_DX, SHADE_DY, shadedSvg, STAR_ROWS } from "./pixelArt";
 import HouseCatSheet from "./HouseCatSheet.vue";
 import HouseCage from "./HouseCage.vue";
+import HouseCook from "./HouseCook.vue";
+import HouseShopping from "./HouseShopping.vue";
+import FoodIcon from "./FoodIcon.vue";
+import { spriteSize as foodSize } from "./cook/draw";
+import { RECIPE_BY_ID, type DishId } from "./houseKitchen";
+import { EAT_ACT, useHouseKitchen, type CookResult } from "./useHouseKitchen";
 import HousePet, { type PetMenuPick } from "./HousePet.vue";
 import HousePetToy from "./HousePetToy.vue";
 import PixelActor from "./PixelActor.vue";
@@ -114,6 +120,7 @@ import {
   type DecorDef,
   type SkinDef,
   type FurnitureAction,
+  type HousePanel,
   type ItemZone,
   type RoomId,
 } from "./houseData";
@@ -548,7 +555,8 @@ const life = useHouseResident({
     const at = act.pose === "back" ? want : nearestFree(d.room, want, blockMaps.value.person[d.room]);
     return { ...act, x: at.x, y: at.y, anchor: undefined };
   },
-  pickExtra: (current, room) => chores?.pickExtra(current, room) ?? null,
+  // 桌上有你做的菜：先去吃
+  pickExtra: (current, room) => food?.pickExtra(current) ?? chores?.pickExtra(current, room) ?? null,
   // 哄他睡了就一直睡（care 也在下面）
   hold: () => care?.hold() ?? null,
 });
@@ -641,6 +649,19 @@ const chores = useHouseChores({
   messes: () => pets.home.value.messes,
   cleanMess: (id, by) => pets.cleanMess(id, by),
   swept: (id) => sweepAway(id, "shine"),
+});
+
+// ===== 廚房：做菜、購物清單、他出門買菜 =====
+const food = useHouseKitchen({
+  charId: residentId,
+  pronoun,
+  act: life.act,
+  walking: life.walking,
+  free: computed(() => residentFree.value && status.value === "home"),
+  ask: life.ask,
+  speak: play.speak,
+  react: play.react,
+  notify: play.showNotice,
 });
 
 // ===== 照顧他：點床哄睡／叫起床、點浴缸泡澡 =====
@@ -1505,16 +1526,23 @@ function trainCat(id: string) {
 
 // ===== 狗散步：他帶狗出門，兩個都不在家 =====
 
-/** 他陪狗散步到什麼時候（0 = 沒有）。不另外存檔：從狗的 outUntil 算出來 */
+/** 他陪狗散步（或去買菜）到什麼時候（0 = 沒有）。從狗的 outUntil、買菜的 trip 算出來 */
 const walkUntil = ref(0);
+/** 出門是去買菜 */
+const shopping = ref(false);
 const walkDogName = ref("狗");
 let walkTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** 打開小屋、回到前景時對一下：狗還在外面 → 他也不在家；時間到了 → 他從大門回來 */
+/** 打開小屋、回到前景時對一下：狗還在外面、還在買菜 → 他也不在家；時間到了 → 他從大門回來 */
 function syncWalk() {
   const t = Date.now();
   const out = pets.home.value.cats.filter((c) => c.species === "dog" && c.outUntil > Math.max(c.vetUntil, t));
-  const until = Math.max(0, ...out.map((c) => c.outUntil));
+  const bought = food.settleTrip(t);
+  const trip = food.kitchen.value.trip?.until ?? 0;
+  const until = Math.max(trip, 0, ...out.map((c) => c.outUntil));
+  shopping.value = trip > 0;
+  now.value = new Date(t);
+  if (bought) play.showNotice(`${pronoun.value}買菜回來了：${bought}，放進冰箱了`);
   if (out.length) walkDogName.value = out.map((c) => c.name).join("、");
   if (walkTimer) clearTimeout(walkTimer);
   walkTimer = null;
@@ -1527,7 +1555,11 @@ function syncWalk() {
   if (!walkUntil.value) return;
   walkUntil.value = 0;
   if (document.hidden || !residentId.value || !loaded.value) return;
-  if (status.value !== "away" && status.value !== "date" && !life.home.value) life.start(true);
+  if (status.value !== "away" && status.value !== "date" && !life.home.value) {
+    life.start(true);
+    // 買菜回來：先把東西放進冰箱
+    if (bought && life.ask("fridge")) carrying.value = true;
+  }
 }
 
 function walkDog(id: string) {
@@ -1827,9 +1859,88 @@ function onItemClick(it: { room: RoomId; id: string; name: string; on?: string; 
       choosing.value = { name: it.name, options: [...action.options, ...adopt] };
     }
     else if (action.kind === "wardrobe") openWardrobe(action.slot as PartSlot);
+    else if (action.kind === "panel") openPanel(action.panel);
     else emit("navigate", action.app);
   }, 160);
 }
+
+// ===== 小屋自己的面板：做菜、購物清單 =====
+const panel = ref<HousePanel | null>(null);
+function openPanel(p: HousePanel) {
+  play.closeMenu();
+  petMenu.value = null;
+  showAll.value = false;
+  now.value = new Date();
+  panel.value = p;
+}
+
+/** 他能在旁邊看你做菜：在家、醒著、沒在忙 */
+const himFree = computed(() => residentFree.value && status.value === "home");
+/** 他的臉（做菜時在旁邊看）：睜眼、閉眼 */
+const himFace = computed(() => {
+  const look = composedLook.value;
+  const open = look?.front?.[0];
+  // 自動做的閉眼圖跟正面同一個位置；另外畫的睡覺圖就對不上，不用
+  return open ? { open, shut: (!doll.value?.poses[SLEEP_POSE] && look?.[SLEEP_POSE]?.[0]) || null } : null;
+});
+/** 會來偷吃的：在家、醒著的貓狗雪貂，最親的那隻 */
+const beggar = computed(() => {
+  const k = kitties.filter((x) => x.cat.value && !x.away.value && !x.listless.value).sort((a, b) => b.cat.value!.affinity - a.cat.value!.affinity)[0];
+  const c = k?.cat.value;
+  if (!c) return null;
+  // 身體最多的那個顏色當手的顏色，第二多的當影子
+  const palette = SPECIES_COLORS[c.species][c.color]?.palette ?? {};
+  const count = new Map<string, number>();
+  for (const ch of walkerArt(c.species as "cat", c.color).art.sit.join("")) if (palette[ch] && ch !== "o") count.set(palette[ch], (count.get(palette[ch]) ?? 0) + 1);
+  const colors = [...count].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+  const main = colors[0] ?? "#fdf9f0";
+  return { id: c.id, name: c.name, look: { main, shade: colors[1] ?? main } };
+});
+/** 正在玩做菜：房間裡的他和寵物先停下來 */
+const cooking = ref(false);
+function shopFor(dish: DishId | null) {
+  if (dish) food.addMissing(dish);
+  openPanel("shopping");
+}
+function serveDish(r: CookResult) {
+  food.serve(r.dish, r.stars);
+  scrollToRoom(stripIndex("kitchen"));
+}
+function feedPet(r: CookResult) {
+  const k = beggar.value ? kittyOf(beggar.value.id) : undefined;
+  k?.taste(RECIPE_BY_ID[r.dish].name);
+  scrollToRoom(stripIndex(BOWL_SPOT.room));
+}
+async function buyFood(him: boolean) {
+  if (!(await food.buy(him)) || !him) return;
+  panel.value = null;
+  scrollToRoom(stripIndex("living"));
+  syncWalk();
+}
+/** 餐桌上你做的菜 */
+const servedSpot = computed(() => {
+  const s = food.kitchen.value.served;
+  const table = s ? roomItems.value.kitchen.find((i) => i.id === "table") : undefined;
+  if (!s || !table) return null;
+  const size = foodSize(`plate-${s.dish}`);
+  const box = { x: table.x + 3, y: table.y + 3 - size.h, ...size };
+  return {
+    name: `plate-${s.dish}`,
+    style: { ...boxStyle("kitchen", box), zIndex: zOf(table.depth) + 1 },
+    // 他在吃的時候冒熱氣（平常不動，省電）
+    steam: life.act.value === EAT_ACT && !life.walking.value,
+  };
+});
+/** 他剛買菜回來，手上拎著一袋（走到冰箱就放下） */
+const carrying = ref(false);
+watch([life.act, life.walking], ([act, walking], [, was]) => {
+  // 被叫去做別的，或走到冰箱了（剛進門還沒起步的那一下不算）
+  if (carrying.value && (act !== "fridge" || (was && !walking))) carrying.value = false;
+});
+const bagStyle = computed(() => {
+  const size = foodSize("bag");
+  return { left: `${u(life.facing.value > 0 ? 5 : -5 - size.w)}px`, top: `${-u(size.h + 3)}px` };
+});
 
 // ===== 側邊選單、全部 App =====
 const menuOpen = ref(false);
@@ -2096,7 +2207,7 @@ let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressClick = false;
 
 /** 蓋在房間上的面板（全部 App、衣櫃、擺件商店、側邊選單）：在上面滑不要帶動房間 */
-const OVERLAY_SELECTOR = ".ph-edit-bar, .ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs";
+const OVERLAY_SELECTOR = ".ph-edit-bar, .ph-sheet-wrap, .wd-wrap, .ds-wrap, .pw-root, .ph-dock, .ph-dock-fab, .ph-tabs, .hs-wrap, .ck-play, .ck-result-wrap";
 
 function onPointerDown(e: PointerEvent) {
   if (ptr || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -2245,7 +2356,7 @@ const meLine = computed(() => {
   if (!residentId.value) return "還沒有人住進來｜到設定 › 主頁 選一位";
   if (status.value === "date") return `${p}出門約會了`;
   if (status.value === "away") return `${p}出門了`;
-  if (walkUntil.value) return `${p}帶${walkDogName.value}出門散步了，大約 ${Math.max(1, Math.ceil((walkUntil.value - now.value.getTime()) / 60_000))} 分鐘後回來`;
+  if (walkUntil.value) return `${p}${shopping.value ? "出門買菜了" : `帶${walkDogName.value}出門散步了`}，大約 ${Math.max(1, Math.ceil((walkUntil.value - now.value.getTime()) / 60_000))} 分鐘後回來`;
   if (life.walking.value) {
     return life.crossing.value ? `${p}正在走去${ROOM_NAMES[life.heading.value]}` : `${p}在${ROOM_NAMES[life.heading.value]}走動`;
   }
@@ -2325,10 +2436,15 @@ function stopTimers() {
   frameTimer = statusTimer = clockTimer = null;
 }
 
-/** App 切到背景、螢幕關掉：他停下來、計時器全停；回來再繼續 */
+/** App 切到背景、螢幕關掉（或在玩做菜，房間看不到）：他停下來、計時器全停；回來再繼續 */
+function setCooking(on: boolean) {
+  if (cooking.value === on) return;
+  cooking.value = on;
+  onVisibilityChange();
+}
 function onVisibilityChange() {
   pageOn.value = !document.hidden;
-  if (document.hidden) {
+  if (document.hidden || cooking.value) {
     life.pause();
     petMenu.value = heldPet.value = null;
     for (const k of kitties) k.pause();
@@ -2337,9 +2453,10 @@ function onVisibilityChange() {
     stopTimers();
     return;
   }
-  if (!started) return;
+  if (!started || timersOn) return;
   now.value = new Date();
   chores.open();
+  food.refresh();
   startTimers();
   // 關著的那段時間：牠們自己吃、自己上廁所、可能生病
   pets.catchUp();
@@ -2604,6 +2721,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
         />
         <div v-if="sit && dollFrames.length" class="ph-me-sprite ph-doll" :style="feetStyle"><img :src="dollFrames[dollFrame]" alt="" draggable="false" /></div>
         <!-- 蜜袋鼯跑到他身上：晚上在肩上、白天從口袋探出頭 -->
+        <FoodIcon v-if="carrying" class="ph-bag" name="bag" :k="s" :style="bagStyle" />
         <PixelActor v-if="gliderOnHim && !editMode && !(gliderOnHim.where === 'pocket' && dollPoseKey === 'back')" :clock="petClock" :actor="gliderOnHim.rider" :palette="gliderOnHim.palette" :visible="meVisible" class="ph-me-rider" :style="gliderStyle" />
         <button
           class="ph-me-hit"
@@ -2803,6 +2921,12 @@ function labelStyle(room: RoomId, it: RenderItem) {
         <HousePetToy v-if="toyPet" ref="toyRef" :k="toyPet" :s="s" :to-house="toHouse" :home="frontSpot(toyPet.me.room)" :blocks="blockMaps.pet[toyPet.me.room]" @hint="toyHint = $event" @end="endToy" />
       </template>
 
+      <!-- 你端上桌的菜：等他來吃 -->
+      <div v-if="servedSpot && !editMode" class="ph-served" :style="servedSpot.style" aria-hidden="true">
+        <FoodIcon :name="servedSpot.name" :k="s" />
+        <template v-if="servedSpot.steam"><i></i><i></i></template>
+      </div>
+
       <!-- 他留給你的東西：點了收下 -->
       <template v-if="!editMode">
         <button
@@ -2923,6 +3047,39 @@ function labelStyle(room: RoomId, it: RenderItem) {
           <button class="ph-choose-btn is-cancel" @click="choosing = null">取消</button>
         </div>
       </div>
+
+      <HouseCook
+        :open="panel === 'cook'"
+        :kitchen="food.kitchen.value"
+        :craving="food.craving.value"
+        :pronoun="pronoun"
+        :him="himFree"
+        :face="himFace"
+        :pet="beggar"
+        :finish="food.finish"
+        @close="panel = panel === 'cook' ? null : panel"
+        @playing="setCooking"
+        @shop="shopFor"
+        @serve="serveDish"
+        @sell="(r) => food.sell(r.dish, r.stars)"
+        @feed="feedPet"
+      />
+      <HouseShopping
+        :open="panel === 'shopping'"
+        :kitchen="food.kitchen.value"
+        :pronoun="pronoun"
+        :can-go="himFree"
+        :now="now.getTime()"
+        @close="panel = null"
+        @add="food.addOwn"
+        @food="food.addFood($event)"
+        @toggle="food.toggle"
+        @count="food.setCount"
+        @remove="food.remove"
+        @clear-done="food.clearDone"
+        @buy="buyFood"
+        @cook="openPanel('cook')"
+      />
 
       <HouseCatSheet
         :open="catSheetOpen"
@@ -3186,6 +3343,31 @@ function labelStyle(room: RoomId, it: RenderItem) {
 .ph-fx.is-sleepy span:nth-child(1) { left: 6px; }
 
 /* 他留的東西 */
+/* 你端上桌的菜 */
+.ph-served {
+  position: absolute;
+  pointer-events: none;
+}
+.ph-served i {
+  position: absolute;
+  left: 32%;
+  top: -16px;
+  width: 6px;
+  height: 12px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.75);
+  opacity: 0;
+  animation: ph-steam 1.98s steps(9) infinite;
+}
+.ph-served i:nth-of-type(2) {
+  left: 58%;
+  animation-delay: 0.9s;
+}
+/* 他買菜回來拎的袋子 */
+.ph-bag {
+  position: absolute;
+}
+
 .ph-gift {
   position: absolute;
   padding: 0;
@@ -4138,6 +4320,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
   .ph-me-sprite.is-hop,
   .ph-zs span,
   .ph-steam i,
+  .ph-served i,
   .ph-bath-bubble,
   .ph-bath-water,
   .ph-gift,

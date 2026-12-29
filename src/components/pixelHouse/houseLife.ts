@@ -8,6 +8,7 @@
 import { emptyPetHome, parsePetHome, type PetHome } from "./petHome";
 import { parseTuck, type TuckState } from "./houseCare";
 import { DIRT_FIRST, DIRT_INTERVAL_MS, parseDeeds, parseDirt, parseMail, type DeedKind, type DirtMap, type MailState } from "./houseChores";
+import { emptyKitchen, parseKitchen, type KitchenState } from "./houseKitchen";
 import { parsePendingGifts, type PendingGift } from "./houseLines";
 
 export interface HouseLifeState {
@@ -35,6 +36,8 @@ export interface HouseLifeState {
   paidAway: string;
   /** 哄他睡了：睡到什麼時候（沒有就是 null） */
   tuck: TuckState | null;
+  /** 廚房：食材、每道菜最好幾顆星、桌上的菜、購物清單、他出門買菜 */
+  kitchen: KitchenState;
 }
 
 const STORAGE_KEY = "pixel_house_life";
@@ -61,6 +64,7 @@ export function defaultHouseLifeState(now: Date = new Date()): HouseLifeState {
     deeds: {},
     paidAway: "",
     tuck: null,
+    kitchen: emptyKitchen(),
   };
 }
 
@@ -89,6 +93,7 @@ export function parseHouseLifeState(raw: unknown, now: Date = new Date()): House
     deeds: parseDeeds(r.deeds),
     paidAway: typeof r.paidAway === "string" ? r.paidAway : "",
     tuck: parseTuck(r.tuck, now.getTime()),
+    kitchen: parseKitchen(r.kitchen, now.getTime()),
   };
 }
 

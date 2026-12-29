@@ -1368,6 +1368,17 @@ export function useHouseCat(
     return null;
   }
 
+  /** 你做菜時留了一口：跑去碗那邊吃 */
+  function taste(dish: string) {
+    const c = cat.value;
+    if (!c) return;
+    store.taste(c.id, dish);
+    refreshLevels();
+    if (paused || away.value) return;
+    attend();
+    goTo("eat", () => showFx("heart"), { eager: true });
+  }
+
   /** 自己瘋玩一陣子 */
   function frolic(ms = 7000) {
     const an = anim.value;
@@ -1527,6 +1538,7 @@ export function useHouseCat(
     pause,
     resume,
     care,
+    taste,
     tap,
     react,
     guideToBox,

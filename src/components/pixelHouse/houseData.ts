@@ -165,7 +165,12 @@ export type FurnitureAction =
   /** 泡澡；有養貓狗時也可以幫牠洗 */
   | { kind: "tub"; to: string }
   /** 打開衣櫃，從這個部位開始 */
-  | { kind: "wardrobe"; to: string; slot: string };
+  | { kind: "wardrobe"; to: string; slot: string }
+  /** 小屋自己的功能 */
+  | { kind: "panel"; panel: HousePanel; to: string };
+
+/** 小屋自己的功能（各自一個面板）：做菜、購物清單 */
+export type HousePanel = "cook" | "shopping";
 
 /** 家具 → 打開什麼。沒列的（或功能還沒做的）點了沒反應，只能在編輯時移動 */
 export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> = {
@@ -192,6 +197,10 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
   },
   kitchen: {
     fridge: { kind: "app", app: "delivery", to: "外賣" },
+    stove: { kind: "panel", panel: "cook", to: "做菜" },
+    pot: { kind: "panel", panel: "cook", to: "做菜" },
+    "spice-rack": { kind: "panel", panel: "shopping", to: "購物清單" },
+    "canister-shelf": { kind: "panel", panel: "shopping", to: "購物清單" },
     window: { kind: "app", app: "weather", to: "天氣" },
   },
   bath: {
@@ -207,8 +216,6 @@ export const FURNITURE_ACTIONS: Record<RoomId, Record<string, FurnitureAction>> 
 export const COMING_SOON: { label: string; where: string }[] = [
   { label: "一起看電影", where: "客廳的沙發" },
   { label: "日記", where: "臥室的相框" },
-  { label: "做菜小遊戲", where: "廚房的爐子" },
-  { label: "購物清單", where: "廚房的調味料架" },
   { label: "記帳", where: "廚房的餐桌" },
   { label: "洗衣和換季", where: "浴室的毛巾" },
 ];
@@ -266,6 +273,8 @@ export const ACTS: Record<string, ActDef> = {
   dishes: { room: "kitchen", x: 27, y: 158, anchor: "faucet", pose: "back", label: "洗碗中" },
   // 站在餐桌後面、面向前，退後一點讓頭露在桌上的東西上面
   eat: { room: "kitchen", x: 64, y: 232, anchor: "table", pose: "stand", label: "吃飯中" },
+  // 吃你端上桌的菜（桌子左邊，藍杯子旁），不會自己挑到
+  "eat-dish": { room: "kitchen", x: 32, y: 232, anchor: "table", pose: "stand", label: "吃你做的菜" },
   brush: { room: "bath", x: 85, y: 158, anchor: "sink", pose: "back", label: "刷牙中" },
   mirror: { room: "bath", x: 86, y: 162, anchor: "mirror", pose: "happy", label: "照鏡子" },
   shower: { room: "bath", x: 31, y: 150, anchor: "bathtub", pose: "back", label: "洗澡中", steam: [44, 70], behind: "bathtub" },

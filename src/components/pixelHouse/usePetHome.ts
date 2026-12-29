@@ -232,6 +232,15 @@ export function usePetHome(deps: { notify: (text: string) => void; pronoun?: Ref
     return null;
   }
 
+  /** 你做菜時留給牠的一口：不用買、不扣用品 */
+  function taste(id: string, dish: string) {
+    const cat = catById(id);
+    if (!cat) return;
+    set(updateCat(home.value, id, (c) => careCat(c, "treat", Date.now())));
+    deps.notify(`留了一口沒調味的給${cat.name}`);
+    logHouseNews(`{user}做${dish}的時候，留了一口給${cat.name}`, "user");
+  }
+
   /** 牠走到碗那邊吃了一份飯（貓糧、狗糧） */
   function eat(id: string): boolean {
     const cat = catById(id);
@@ -343,6 +352,7 @@ export function usePetHome(deps: { notify: (text: string) => void; pronoun?: Ref
     checkup,
     goVet,
     care,
+    taste,
     eat,
     dirtiest,
     walk,

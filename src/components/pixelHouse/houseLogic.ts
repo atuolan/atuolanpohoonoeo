@@ -203,6 +203,8 @@ export function dwellMs(act: string, rand: () => number = Math.random, calm = fa
   if (act === "soak") return 90_000 + rand() * 30_000;
   // 打掃：清完就走（「少走動」也一樣，不會站在那裡一直掃）
   if (act.startsWith("clean:")) return CHORE_MS;
+  // 吃你做的菜：吃完就說感想
+  if (act === "eat-dish") return 14_000;
   const base = act === "sleep" ? 180_000 + rand() * 120_000 : 20_000 + rand() * 20_000;
   return calm ? base * CALM_FACTOR : base;
 }
