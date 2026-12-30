@@ -11,7 +11,7 @@ export interface Actor {
 
 /** 時間差不多的一起畫，少醒幾次 */
 const TOGETHER_MS = 9;
-/** 太久以後的不排（減少動態時回傳很大的數字） */
+/** 太久以後的不排 */
 const FAR_MS = 600_000;
 
 export type PetClock = ReturnType<typeof createPetClock>;

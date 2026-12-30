@@ -19,7 +19,7 @@ import { draw, PAD } from "./petAnim/rig";
 import { walkerArt } from "./petArt";
 import PetMenu from "./PetMenu.vue";
 import { tricksOf, type TrickDef } from "./petMood";
-import { isSwipe, regionAt } from "./petTouch";
+import { isSwipe, isTap, regionAt } from "./petTouch";
 import { stripX } from "./useHouseResident";
 import type { HouseCat } from "./useHouseCat";
 
@@ -31,6 +31,8 @@ const props = defineProps<{
   visible: boolean;
   /** 排在哪一層（houseDepth.ts）：跟家具、他、碗同一條順序 */
   z: number;
+  /** 點得到的範圍排在哪一層：牠前面有家具也點得到（躲起來的時候除外） */
+  hitZ: number;
   editing: boolean;
   icons: { urge: string; sick: string };
   /** 小選單開著嗎；trick = 正在看把戲那一排、play = 要玩什麼那一排 */
@@ -82,7 +84,7 @@ const actor: Actor = {
     const { pose, next } = an.step(now);
     const g = draw(an.rig, pose);
     const snore = art.value.zzz && props.k.asleep.value;
-    if (snore) drawZzz(g, an.still ? 0 : now);
+    if (snore) drawZzz(g, now);
     if (el.width !== g.w || el.height !== g.h || !ctx || !image) {
       el.width = g.w;
       el.height = g.h;
@@ -93,7 +95,7 @@ const actor: Actor = {
       shown = null;
     }
     // 跟上一格一模一樣就不用重畫（呼吸、站著的時候大部分都是）
-    const wait = snore && !an.still ? Math.min(next, 240) : next;
+    const wait = snore ? Math.min(next, 240) : next;
     if (ink === lut.value && shown && same(shown, g.d)) return wait;
     ink = lut.value;
     const d = g.d;
@@ -183,6 +185,8 @@ interface Press {
   x0: number;
   y0: number;
   t0: number;
+  /** 離按下去的地方最遠多少 */
+  far: number;
   /** 上一次的位置（房間格子） */
   hx: number;
   hy: number;
@@ -193,7 +197,8 @@ let restTimer: ReturnType<typeof setTimeout> | null = null;
 let liftTimer: ReturnType<typeof setTimeout> | null = null;
 let edgeTimer: ReturnType<typeof setInterval> | null = null;
 let last: PointerEvent | null = null;
-let noClick = false;
+/** 上次算「點了一下」是什麼時候 */
+let tappedAt = -1e9;
 /** 牠知道手放上來了（放開時要告訴牠） */
 let touched = false;
 function touch(h: { x: number; y: number }) {
@@ -224,9 +229,8 @@ function down(e: PointerEvent) {
   if (props.editing || press || (e.pointerType === "mouse" && e.button !== 0)) return;
   e.stopPropagation();
   emit("press");
-  noClick = false;
   const h = props.toHouse(e.clientX, e.clientY);
-  press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), hx: h.x, hy: h.y, mode: "wait" };
+  press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), far: 0, hx: h.x, hy: h.y, mode: "wait" };
   last = e;
   restTimer = setTimeout(() => {
     restTimer = null;
@@ -237,7 +241,6 @@ function down(e: PointerEvent) {
     if (press?.mode !== "wait" || !props.k.pickUp()) return;
     press.mode = "held";
     touched = false;
-    noClick = true;
     navigator.vibrate?.(12);
     emit("held", true);
     follow();
@@ -277,10 +280,10 @@ function move(e: PointerEvent) {
   }
   const dx = e.clientX - press.x0;
   const dy = e.clientY - press.y0;
+  press.far = Math.max(press.far, Math.hypot(dx, dy));
   if (press.mode === "wait") {
     if (Math.hypot(dx, dy) < SLOP) return;
     press.mode = "stroke";
-    noClick = true;
     clearPress();
   }
   if (isSwipe(dx, dy, performance.now() - press.t0)) {
@@ -305,11 +308,32 @@ function move(e: PointerEvent) {
 function up(e: PointerEvent) {
   if (!press || e.pointerId !== press.id) return;
   const held = press.mode === "held";
+  const tapped = !held && e.type === "pointerup" && isTap(performance.now() - press.t0, press.far);
   finish();
   if (held) {
     emit("held", false);
     emit("drop");
-  } else letGo();
+    return;
+  }
+  letGo();
+  if (tapped) tap();
+}
+
+/** 點了一下：在放開的那一刻就算，不等瀏覽器的 click（手指晃一下，手機就不送 click 了） */
+function tap() {
+  tappedAt = performance.now();
+  boop();
+  emit("tap");
+}
+/** 被點到的那一下：身體壓扁再彈起來，馬上知道有點到 */
+function boop() {
+  const soft = props.k.asleep.value;
+  canvas.value?.animate?.(
+    soft
+      ? [{ transform: "scale(1, 1)" }, { transform: "scale(1.05, 0.93)", offset: 0.4 }, { transform: "scale(1, 1)" }]
+      : [{ transform: "scale(1.1, 0.86)" }, { transform: `translateY(${-u(4)}px) scale(0.95, 1.07)`, offset: 0.4 }, { transform: "scale(1.06, 0.93)", offset: 0.78 }, { transform: "scale(1, 1)" }],
+    { duration: soft ? 420 : 360, easing: "ease-out" },
+  );
 }
 
 /** 中途作廢（掙脫、變成換房間、元件不見了） */
@@ -334,12 +358,10 @@ function finish() {
   window.removeEventListener("pointercancel", up);
 }
 
-function click() {
-  if (noClick) {
-    noClick = false;
-    return;
-  }
-  if (!props.editing) emit("tap");
+/** 只接鍵盤、螢幕報讀送來的 click；手指的在 up() 就處理完了 */
+function click(e: MouseEvent) {
+  if (props.editing || e.detail > 0 || performance.now() - tappedAt < 700) return;
+  tap();
 }
 
 // ===== 小選單 =====
@@ -379,6 +401,11 @@ const label = computed(() => {
     <span v-show="shadow" class="hp-shadow" :style="{ width: `${u(art.w * 0.56)}px`, height: `${u(3)}px` }"></span>
     <div class="hp-body" :style="body">
       <canvas ref="canvas" class="hp-canvas" :style="canvasStyle" aria-hidden="true"></canvas>
+    </div>
+  </div>
+  <!-- 點得到的範圍自己一層：畫面上牠可以被桌腳擋住，點還是點得到 -->
+  <div class="hp" :class="{ 'is-held': k.mode.value === 'held' }" :style="[root, { zIndex: k.mode.value === 'held' ? LAYER.held : hitZ }]">
+    <div class="hp-body" :style="body">
       <button class="hp-hit" :style="box" :aria-label="label" @pointerdown="down" @click.stop="click" @contextmenu.prevent></button>
     </div>
   </div>
@@ -398,7 +425,7 @@ const label = computed(() => {
       <div v-if="k.fx.value" :key="`fx-${k.fxKey.value}`" class="hp-fx" :class="`is-${k.fx.value}`" :style="{ top: `${top}px` }" aria-hidden="true">
         <span></span><span></span><span></span>
       </div>
-      <span v-if="k.voice.value" :key="`v-${k.fxKey.value}`" class="hp-voice" :class="{ 'is-left': k.facing.value < 0 }" :style="{ top: `${top - 8}px`, '--x': `${u(art.w * 0.3)}px` }" aria-hidden="true">{{ k.voice.value }}</span>
+      <span v-if="k.voice.value" :key="`v-${k.fxKey.value}`" class="hp-voice" :class="{ 'is-left': k.facing.value < 0, 'is-side': menu }" :style="{ top: `${menu ? top + 22 : top - 8}px`, '--x': `${u(art.w * 0.3)}px` }" aria-hidden="true">{{ k.voice.value }}</span>
     </div>
     <PetMenu v-if="menu && screen" :key="menu" :items="menuItems" :screen="screen" :top="menuTop" @pick="pickMenu" />
   </div>
@@ -444,6 +471,10 @@ const label = computed(() => {
   image-rendering: crisp-edges;
   image-rendering: pixelated;
   -webkit-user-drag: none;
+}
+
+.hp-canvas {
+  transform-origin: 50% 100%;
 }
 
 .hp-px.is-picked {
@@ -503,14 +534,11 @@ const label = computed(() => {
 .hp-fx.is-bubble span::before { content: "●"; color: #f2faff; text-shadow: 1px 1px 0 #4f8db8; }
 .hp-fx.is-note span::before { content: "♪"; color: #fbf7ee; }
 .hp-fx.is-annoyed span::before { content: "💢"; text-shadow: none; }
-.hp-fx.is-question span::before { content: "…"; color: #fbf7ee; }
 .hp-fx span:nth-child(1) { left: -22px; top: 0; }
 .hp-fx span:nth-child(2) { left: -4px; top: -14px; animation-delay: 120ms; }
 .hp-fx span:nth-child(3) { left: 14px; top: 2px; animation-delay: 240ms; }
-.hp-fx.is-annoyed span:nth-child(n + 2),
-.hp-fx.is-question span:nth-child(n + 2) { display: none; }
-.hp-fx.is-annoyed span:nth-child(1),
-.hp-fx.is-question span:nth-child(1) { left: 6px; }
+.hp-fx.is-annoyed span:nth-child(n + 2) { display: none; }
+.hp-fx.is-annoyed span:nth-child(1) { left: 6px; }
 
 .hp-voice {
   position: absolute;
@@ -531,6 +559,15 @@ const label = computed(() => {
 
 .hp-voice.is-left {
   left: calc(var(--x) * -1);
+}
+
+/* 選單開著：頭上被選單佔住了，改在身體旁邊說 */
+.hp-voice.is-side {
+  left: calc(var(--x) * 2.6);
+}
+
+.hp-voice.is-side.is-left {
+  left: calc(var(--x) * -2.6);
 }
 
 @keyframes hp-float {

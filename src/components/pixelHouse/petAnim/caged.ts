@@ -100,8 +100,6 @@ export abstract class CagedPet {
   protected tmp = grid(CAGE_PX.w, CAGE_PX.h);
   /** 這十分鐘大概在做什麼（houseCat 的 cagedPose 決定） */
   pose: CagePose = "sit";
-  /** 系統設定「減少動態」：只畫一個不動的樣子 */
-  still = false;
   /** 開始叫（天竺鼠嗶嗶叫）時通知畫面冒字 */
   onVoice: ((text: string) => void) | null = null;
   protected x = 26;
@@ -134,10 +132,6 @@ export abstract class CagedPet {
       if (next.ms <= 0) break;
     }
     clear(this.g);
-    if (this.still) {
-      this.paint({ name: this.calm(), ms: 1e9 }, 0.5, 0);
-      return 1e9;
-    }
     const ms = now - this.t0;
     const wait = this.paint(this.act, ms / 1000, dt);
     return wait;
@@ -147,8 +141,6 @@ export abstract class CagedPet {
   /** 下一件事 */
   protected abstract pick(): Act;
   protected abstract react(what: CageCue): Act[];
-  /** 減少動態時畫哪個樣子 */
-  protected abstract calm(): string;
   /** 畫；s = 這件事做了幾秒。回傳多久之後畫下一格 */
   protected abstract paint(a: Act, s: number, dt: number): number;
 
@@ -196,9 +188,6 @@ class Hamster extends CagedPet {
   private turned = false;
   private crumbs: { x: number; y: number; vx: number; vy: number; c: number }[] = [];
 
-  protected calm() {
-    return this.pose === "sleep" ? "sleep" : "sit";
-  }
   protected react(what: CageCue): Act[] {
     const go: Act = { name: "walk", ms: 2600, to: HAM_HOME };
     if (what === "treat") return [go, { name: "eat", ms: 3600 }, { name: "stuff", ms: 900 }, { name: "groom", ms: 2200 }];
@@ -526,9 +515,6 @@ class GuineaPig extends CagedPet {
   private details: (() => void) | null = null;
   protected x = 18;
 
-  protected calm() {
-    return this.pose === "sleep" ? "sleep" : "sit";
-  }
   protected react(what: CageCue): Act[] {
     if (what === "treat") return [{ name: "wheek", ms: 900 }, { name: "veg", ms: 4200 }, { name: "pop", ms: 620 }, { name: "pop", ms: 620 }, { name: "pop", ms: 620 }];
     if (what === "pet") return [{ name: "love", ms: 3000 }];
@@ -722,9 +708,6 @@ class Glider extends CagedPet {
   protected phase = 0;
   protected details: (() => void) | null = null;
 
-  protected calm(): string {
-    return this.pose === "pouch" ? "pouch" : "sit";
-  }
   private inPouch() {
     return this.act.name === "pouch" || this.act.name === "peek" || this.act.name === "nose";
   }
@@ -981,9 +964,6 @@ export class GliderRider extends Glider {
     if (this.where === "shoulder") return this.any([["sit", 6, 2500, 3500], ["groom", 2, 1800, 800], ["love", 0.8, 1800]]);
     return this.any([["doze", 4, 4000, 6000], ["peek", 2, 2400, 1800]]);
   }
-  protected override calm() {
-    return this.where === "shoulder" ? "sit" : "doze";
-  }
 }
 
 // ===== 蛇 =====
@@ -1003,9 +983,6 @@ class Snake extends CagedPet {
   constructor(rand?: () => number) {
     super(rand);
     this.trail = this.coilPath();
-  }
-  protected calm() {
-    return "rest";
   }
   protected react(what: CageCue): Act[] {
     if (what === "pet") return [{ name: "look", ms: 1200 }, { name: "taste", ms: 1600 }, { name: "look", ms: 1600 }];

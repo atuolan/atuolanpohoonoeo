@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BALL_AREA, isSwipe, regionAt, stepBall, throwBall } from "./petTouch";
+import { BALL_AREA, isSwipe, isTap, regionAt, stepBall, throwBall } from "./petTouch";
 
 describe("摸到哪裡", () => {
   it("側面：頭在前面、尾巴在後面、腳在下面", () => {
@@ -21,6 +21,16 @@ describe("摸到哪裡", () => {
     expect(isSwipe(60, 5, 120)).toBe(true);
     expect(isSwipe(60, 5, 600)).toBe(false);
     expect(isSwipe(20, 40, 120)).toBe(false);
+  });
+});
+
+describe("點一下", () => {
+  it("手指晃一點點也算點；慢慢滑、滑很遠不算", () => {
+    expect(isTap(80, 0)).toBe(true);
+    expect(isTap(400, 5)).toBe(true);
+    expect(isTap(160, 14)).toBe(true);
+    expect(isTap(600, 14)).toBe(false);
+    expect(isTap(160, 40)).toBe(false);
   });
 });
 

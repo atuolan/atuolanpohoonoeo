@@ -50,7 +50,7 @@ import { earnCoins } from "./wardrobeShop";
 type Pos = { x: number; y: number };
 /** 要去的地方；on = 在哪件家具上面 */
 type Aim = Spot & { on?: string };
-export type CatFx = "heart" | "bubble" | "note" | "annoyed" | "question";
+export type CatFx = "heart" | "bubble" | "note" | "annoyed";
 
 const FX_MS = 1600;
 const VOICE_MS = 1100;
@@ -81,6 +81,32 @@ const VOICES: Record<Kind, Partial<Record<ClipName, string>>> = {
   cat: { meow: "喵～", sneeze: "啾！" },
   dog: { bark: "汪汪！", sneeze: "啾！" },
   ferret: { warDance: "咕咕咕", sneeze: "啾！" },
+};
+
+/** 親密度到這裡算熟：點牠會冒愛心 */
+const TAP_CLOSE = 30;
+/** 被吵醒抬頭看多久，沒事就繼續睡 */
+const PEEK_MS = 5000;
+/** 點牠一下：做什麼、叫什麼 */
+const TAP_ACTS: Record<Kind, Record<"close" | "shy", [ClipName, string][]>> = {
+  cat: {
+    close: [["meow", "喵～"], ["slowBlink", "喵嗚"], ["tilt", "喵？"], ["swish", "嗯喵"]],
+    shy: [["earFlick", "…？"], ["meow", "喵。"], ["lookAround", "幹嘛"]],
+  },
+  dog: {
+    close: [["bark", "汪汪！"], ["pant", "哈、哈"], ["tilt", "嗚？"]],
+    shy: [["tilt", "嗚？"], ["bark", "汪？"]],
+  },
+  ferret: {
+    close: [["tilt", "咕咕"], ["earFlick", "咕！"], ["periscope", "咕？"]],
+    shy: [["earFlick", "咕？"], ["tilt", "…？"]],
+  },
+};
+const TAP_SAY = {
+  weak: "嗚…",
+  eating: "嚼嚼",
+  sleepy: "…嗯？",
+  up: { cat: "喵啊～", dog: "汪嗚～", ferret: "咕啊～" } as Record<Kind, string>,
 };
 
 export function useHouseCat(
@@ -117,8 +143,6 @@ export function useHouseCat(
     halted?: (who: string) => void;
     /** 地上有沒有一堆脫下來的衣服可以窩（貓最愛），在哪；有別隻窩著就沒有 */
     nest?: () => Spot | null;
-    /** 系統設定「減少動態」 */
-    still?: Ref<boolean>;
   },
   /** 第幾格（0～2）：大家一起睡同一個地方時錯開一點，不會疊成一隻 */
   slot = 0,
@@ -767,26 +791,69 @@ export function useHouseCat(
     schedule(ms);
   }
 
-  /** 點了一下：先有反應（看你、抖耳朵、叫一聲），睡著的只抖耳朵 */
+  /** 點了睡著的牠：抬頭看一下，這之前再點一次就起床 */
+  let peekUntil = -1e9;
+
+  /**
+   * 點了一下：每次都看得出來——看著你、做個動作、叫一聲；熟的冒愛心。
+   * 睡著的先抬頭看你是誰，沒事就繼續睡；再點一次才起床。
+   */
   function react() {
     const an = anim.value;
-    if (!an || !ready()) return;
+    const c = cat.value;
+    if (!an || !c || !ready()) return;
     if (walking.value) {
       halt();
       act.value = "here";
     }
     attend();
     const t = now();
-    if (an.posture === "sleep") an.perform("dream", t);
-    else if (an.posture === "eat") lookAt(stripX(me), me.y + 30);
-    else {
-      lookAt(stripX(me) + (facing.value > 0 ? 6 : -6), me.y + 24, 2600);
-      if (an.goal === "sit") {
-        const list: ClipName[] = isDog.value ? ["tilt", "bark", "pant"] : kind.value === "cat" ? (cat.value!.affinity > 50 ? ["slowBlink", "meow", "tilt"] : ["earFlick", "meow"]) : ["tilt", "earFlick"];
-        an.perform(list[Math.floor(Math.random() * list.length)], t);
-      }
+    const close = c.affinity >= TAP_CLOSE;
+    // 看著你（你在畫面前面）
+    lookAt(stripX(me) + (facing.value > 0 ? 6 : -6), me.y + 24, 2600);
+    if (listless.value) {
+      an.perform(an.posture === "sleep" ? "dream" : "loafLook", t);
+      say(TAP_SAY.weak);
+      resumeLife();
+    } else if (an.posture === "eat") {
+      say(TAP_SAY.eating);
+      resumeLife();
+    } else if (asleep.value) {
+      clearTimers();
+      asleep.value = false;
+      const ms = an.settle([["loaf", 1]], t);
+      say(TAP_SAY.sleepy);
+      peekUntil = t + ms + PEEK_MS;
+      legTimer = setTimeout(() => {
+        peekUntil = -1e9;
+        an.want("sleep", now());
+        asleep.value = true;
+        poke();
+      }, ms + PEEK_MS);
+      schedule(ms + PEEK_MS + 15_000 + Math.random() * 20_000);
+    } else if (t < peekUntil) {
+      // 好啦，起來了
+      peekUntil = -1e9;
+      clearTimers();
+      act.value = "here";
+      const ms = an.settle([["sit", 3], ["loaf", 1]], t);
+      say(TAP_SAY.up[kind.value]);
+      if (close) showFx("heart");
+      legTimer = setTimeout(() => {
+        an.perform("yawn", now());
+        poke();
+      }, ms);
+      resumeLife(14_000);
+    } else {
+      const list = TAP_ACTS[kind.value][close ? "close" : "shy"];
+      const [clip, text] = list[Math.floor(Math.random() * list.length)];
+      if (an.posture === "loaf") an.perform("loafLook", t);
+      else if (an.posture === "belly") an.perform("bellyBat", t);
+      else an.perform(clip, t);
+      say(text);
+      if (close) showFx("heart");
+      resumeLife();
     }
-    resumeLife();
     poke();
   }
 
@@ -966,10 +1033,10 @@ export function useHouseCat(
     halt();
     attend();
     if (listless.value || Math.random() > comeChance(kind.value, c.affinity)) {
-      // 聽到了，但不想理：只有耳朵轉過來
+      // 聽到了，但不想理：耳朵轉過來、回你一聲
       if (an.goal === "sit") an.perform("earFlickL", now());
       else if (an.posture === "sleep") an.perform("dream", now());
-      showFx("question");
+      say(listless.value ? TAP_SAY.weak : isCat() ? "不要" : "咕…");
       resumeLife();
       return false;
     }
@@ -1501,14 +1568,12 @@ export function useHouseCat(
         const text = VOICES[kind.value][name];
         if (text && !paused && deps.inView(me.room)) say(text);
       };
-      an.still = deps.still?.value ?? false;
       an.set(restPosture(act.value), facing.value);
       anim.value = an;
       tuneMood();
     },
     { immediate: true, flush: "sync" },
   );
-  if (deps.still) watch(deps.still, (v) => anim.value && ((anim.value.still = v), poke()));
 
   onScopeDispose(() => {
     dead = true;

@@ -23,6 +23,11 @@ export function regionAt(posture: Posture, u: number, v: number): Region {
   return "back";
 }
 
+/** 算「點了一下」：手機上手指點下去多少會滑一點，短短的一下、沒滑多遠都算 */
+export function isTap(ms: number, far: number): boolean {
+  return far < 7 || (ms < 350 && far < 20);
+}
+
 /** 一下子滑很遠（要換房間，不是在摸牠） */
 export function isSwipe(dx: number, dy: number, ms: number): boolean {
   return ms < 260 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 2;

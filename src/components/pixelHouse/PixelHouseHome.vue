@@ -882,7 +882,6 @@ const catDeps = {
     if (!heap || kitties.some((k) => k.cat.value && k.act.value === CLOTHES_ACT)) return null;
     return { room: heap.room, x: heap.box.x + 18, y: heap.box.y + 13 };
   },
-  still,
 };
 /** 會在家裡走的（貓、狗）照領養的順序排；倉鼠住籠子，不在這裡 */
 const walkerIds = computed(() => pets.home.value.cats.filter(roams).map((c) => c.id));
@@ -1171,6 +1170,12 @@ function petOnScreen(k: HouseCat): boolean {
   };
   return on(k.me) || (!!k.leaving.value && on(k.leaving.value));
 }
+/** 牠點得到的範圍排在哪：平常在家具上面，看得到就點得到；躲起來、窩在衣服上、站在他後面的時候照原本的前後 */
+function petHitZ(k: HouseCat): number {
+  const z = zOf(k.depth.value);
+  const behindHim = isHome.value && k.me.room === life.me.room && z < meZ.value && Math.abs(k.me.x - life.me.x) < 22;
+  return k.hiding.value || behindHim || k.act.value === CLOTHES_ACT ? z : LAYER.over - 5;
+}
 /** 點了房間裡的某個地方：附近的寵物轉頭看一下 */
 function petsLook(clientX: number, clientY: number) {
   if (!walkerIds.value.length) return;
@@ -1239,7 +1244,6 @@ function cageActor(id: string, species: CagedSpecies): CagedPet {
   let a = cageActors.get(key);
   if (!a) {
     a = makeCaged(species);
-    a.still = still.value;
     a.onVoice = (text) => sayFrom(id, text);
     cageActors.set(key, a);
   }
@@ -1287,7 +1291,6 @@ const gliderStyle = computed(() => {
   return { left: `${at.x - u(foot.x / 2)}px`, top: `${at.y - u(foot.y / 2 + 0.5)}px`, width: `${u(CAGE_W)}px`, height: `${u(CAGE_H)}px` };
 });
 const riders = { shoulder: new GliderRider("shoulder"), pocket: new GliderRider("pocket") };
-riders.shoulder.still = riders.pocket.still = still.value;
 /** 他現在有空讓蜜袋鼯爬上來：在家、醒著、沒在泡澡、沒在陪狗散步 */
 const residentFree = computed(() => isHome.value && !lying.value && !soaking.value && !walkUntil.value);
 /** 跑到他身上的蜜袋鼯（一次一隻）：晚上在肩上、白天在口袋裡 */
@@ -3140,6 +3143,7 @@ function labelStyle(room: RoomId, it: RenderItem) {
             :s="s"
             :visible="petOnScreen(k)"
             :z="zOf(k.depth.value)"
+            :hit-z="petHitZ(k)"
             :editing="editMode"
             :icons="iconImages"
             :menu="petMenu?.id === k.catId.value && petMenu!.mode !== 'cage' ? petMenu!.mode : null"

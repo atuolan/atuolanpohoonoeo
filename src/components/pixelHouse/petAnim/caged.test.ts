@@ -68,17 +68,6 @@ describe("籠子裡的動物", () => {
       }
       expect(p.g.w).toBe(CAGE_PX.w);
     });
-
-    it(`${sp}：減少動態只畫一張不動的`, () => {
-      const p = makeCaged(sp, seeded(5));
-      p.still = true;
-      p.pose = POSES[sp][0];
-      expect(p.step(1000)).toBeGreaterThan(1e8);
-      const first = p.g.d.join();
-      expect(new Set(p.g.d).size).toBeGreaterThan(1);
-      p.step(9000);
-      expect(p.g.d.join()).toBe(first);
-    });
   }
 
   it("在他身上的蜜袋鼯：肩上醒著、口袋裡睡著探頭", () => {

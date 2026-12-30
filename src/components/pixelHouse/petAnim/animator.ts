@@ -141,8 +141,6 @@ export class PetAnimator {
   fun = false;
   /** 多久做一次小動作：乘幾倍（很久沒人理牠、「少走動」時放慢，省電） */
   slow = 1;
-  /** 系統設定「減少動態」：只留走路和換姿勢，其他都不動 */
-  still = false;
   /** 播到某個動作時通知外面（叫一聲冒對話框、打噴嚏…） */
   onCue: ((name: ClipName) => void) | null = null;
 
@@ -215,7 +213,7 @@ export class PetAnimator {
   face(dir: 1 | -1, now: number) {
     if (dir === this.turnTo) return;
     this.turnTo = dir;
-    if (this.still || this.posture === "sleep" || this.posture === "belly" || this.posture === "hang") {
+    if (this.posture === "sleep" || this.posture === "belly" || this.posture === "hang") {
       this.dir = dir;
       this.turnAt = -1;
     } else this.turnAt = now;
@@ -279,11 +277,6 @@ export class PetAnimator {
   private route(to: Posture) {
     for (const p of route(this.goal, to)) {
       const names = EDGES[this.goal]?.[p] ?? [];
-      if (this.still) {
-        this.queue = [];
-        this.become(p);
-        continue;
-      }
       if (!names.length) {
         if (this.queue.length) this.queue[this.queue.length - 1].to = p;
         else this.become(p);
@@ -296,7 +289,7 @@ export class PetAnimator {
   /** 做一個動作：姿勢不對會先換姿勢。回傳全部做完要多久 */
   perform(name: ClipName, now: number): number {
     const clip = this.clips[name] as Clip | undefined;
-    if (!clip || this.still) return 0;
+    if (!clip) return 0;
     this.now = now;
     this.catchUp(now);
     if (this.queue[0] && !this.queue[0].trans) this.queue = [];
@@ -309,7 +302,7 @@ export class PetAnimator {
   /** 接在後面再做一個 */
   then(name: ClipName): number {
     const clip = this.clips[name] as Clip | undefined;
-    if (!clip || this.still) return this.left();
+    if (!clip) return this.left();
     const need = postureOf(name, clip);
     this.route(need);
     this.push(name, need, false);
@@ -438,7 +431,7 @@ export class PetAnimator {
   /** 狗現在在搖尾巴嗎：玩、被摸的時候一直搖；平常搖一陣停一陣 */
   private wagging(now: number): boolean {
     const { joy, listless } = this.mood;
-    if (this.still || this.traits.kind !== "dog" || listless || joy < 0.35) return false;
+    if (this.traits.kind !== "dog" || listless || joy < 0.35) return false;
     return this.fun || this.touchK > 0.2 || !!this.look || frac(now / (9000 * this.slow)) < 0.3 + joy * 0.3;
   }
 
@@ -506,7 +499,7 @@ export class PetAnimator {
     const dt = this.lastAt ? Math.min(250, Math.max(0, now - this.lastAt)) : 0;
     this.lastAt = this.now = now;
     this.catchUp(now);
-    if (!this.still) this.wander(now);
+    this.wander(now);
 
     const q = this.queue[0];
     let fps: number;
@@ -523,14 +516,13 @@ export class PetAnimator {
       } else if (this.posture === "hang") {
         this.hangPhysics(dt / 1000);
         fps = 18;
-      } else if (this.still) fps = 0.001;
-      else fps = this.posture === "sleep" ? 2 : this.posture === "eat" ? 12 : this.wagging(now) ? 11 : this.posture === "belly" ? 8 : 5;
-      p = this.base(this.still && this.posture !== "move" ? 0 : now);
+      } else fps = this.posture === "sleep" ? 2 : this.posture === "eat" ? 12 : this.wagging(now) ? 11 : this.posture === "belly" ? 8 : 5;
+      p = this.base(now);
     }
     if (this.carrying) p.hold = "ball";
 
     // 看東西：眼睛先到、頭再慢慢轉過去
-    const looking = this.look && !this.touch && this.posture !== "sleep" && !this.still;
+    const looking = this.look && !this.touch && this.posture !== "sleep";
     const tx = looking ? this.look!.x * this.dir : 0;
     const ty = looking ? this.look!.y : 0;
     const k = 1 - Math.exp(-dt / 110);
@@ -549,22 +541,20 @@ export class PetAnimator {
     }
 
     // 眨眼：每 2～6 秒一次，偶爾連眨兩下
-    if (!this.still) {
-      if (!this.blinkAt) this.blinkAt = now + this.gap(1800, 6000);
-      if (now >= this.blinkAt) {
-        const d = now - this.blinkAt;
-        const b = BLINK.find(([end]) => d < end);
-        if (b) {
-          if (p.head.eyes === "open") p = plus(p, { head: { eyes: b[1] } });
-          fps = Math.max(fps, 18);
-        } else this.blinkAt = this.rand() < 0.18 ? now + 160 : 0;
-      }
+    if (!this.blinkAt) this.blinkAt = now + this.gap(1800, 6000);
+    if (now >= this.blinkAt) {
+      const d = now - this.blinkAt;
+      const b = BLINK.find(([end]) => d < end);
+      if (b) {
+        if (p.head.eyes === "open") p = plus(p, { head: { eyes: b[1] } });
+        fps = Math.max(fps, 18);
+      } else this.blinkAt = this.rand() < 0.18 ? now + 160 : 0;
     }
 
     // 從上一個姿勢漸變過來
     if (this.from) {
       const u = (now - this.fromAt) / this.fromMs;
-      if (u >= 1 || this.from.view !== p.view || this.still) this.from = null;
+      if (u >= 1 || this.from.view !== p.view) this.from = null;
       else {
         p = mix(this.from, p, u * (2 - u));
         fps = Math.max(fps, 18);
@@ -588,9 +578,7 @@ export class PetAnimator {
     if (this.dir < 0) p = { ...p, flip: !p.flip };
 
     let next = 1000 / fps;
-    if (!this.still) {
-      if (this.blinkAt > now) next = Math.min(next, this.blinkAt - now + 1);
-    } else if (this.queue.length || this.touch || this.touchK > 0.05) next = Math.min(next, 80);
+    if (this.blinkAt > now) next = Math.min(next, this.blinkAt - now + 1);
     return { pose: p, next };
   }
 

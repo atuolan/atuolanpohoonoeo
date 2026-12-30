@@ -226,15 +226,6 @@ describe("寵物動畫：控制", () => {
     expect(an.posture).toBe("sit");
   });
 
-  it("減少動態：站著不動就不再算；換姿勢直接換", () => {
-    const an = make();
-    an.still = true;
-    an.set("sit");
-    expect(an.step(1000).next).toBeGreaterThan(60_000);
-    expect(an.want("sleep", 1100)).toBe(0);
-    expect(an.posture).toBe("sleep");
-  });
-
   it("雪貂狂奔用使用者畫的 8 張", () => {
     const an = make("ferret", "sable");
     an.set("stand");
